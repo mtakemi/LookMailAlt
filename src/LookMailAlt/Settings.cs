@@ -115,7 +115,7 @@ public sealed class AppSettings
     public string PreviewFontName { get; set; } = "BIZ UDGothic";
     public float PreviewFontSize { get; set; } = 10f;
     public PopupPosition Position { get; set; } = PopupPosition.BottomRight;
-    /// <summary>一覧を出すディスプレイ。"" = 自動 (新着はメイン、操作時はマウスのあるディスプレイ)、"primary" = メイン、それ以外は Screen.DeviceName</summary>
+    /// <summary>一覧を出すディスプレイ。"" = 自動 (新着はメイン、操作時はマウスのあるディスプレイ)、"primary" = メイン、それ以外はモニタの指定 (形式は DisplayRule。以前の形式の Screen.DeviceName も読める)</summary>
     public string Display { get; set; } = "";
     /// <summary>LookMail の「表示方法」(スライド/ロール/フェイド)</summary>
     public ShowEffect Effect { get; set; } = ShowEffect.Slide;

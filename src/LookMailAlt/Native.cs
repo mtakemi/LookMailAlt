@@ -91,6 +91,125 @@ internal static partial class Native
         catch { }
         return 1f;
     }
+
+    // ---- モニタのデバイスパス (QueryDisplayConfig) ----
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID { public uint Low; public int High; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathSourceInfo { public LUID AdapterId; public uint Id, ModeInfoIdx, StatusFlags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathTargetInfo
+    {
+        public LUID AdapterId;
+        public uint Id, ModeInfoIdx, OutputTechnology, Rotation, Scaling, RefreshNum, RefreshDen, ScanLineOrdering;
+        public int TargetAvailable;
+        public uint StatusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PathInfo { public PathSourceInfo Source; public PathTargetInfo Target; public uint Flags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DeviceInfoHeader { public uint Type, Size; public LUID AdapterId; public uint Id; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct SourceDeviceName { public DeviceInfoHeader Header; public fixed char ViewGdiDeviceName[32]; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct TargetDeviceName
+    {
+        public DeviceInfoHeader Header;
+        public uint Flags, OutputTechnology;
+        public ushort EdidManufactureId, EdidProductCodeId;
+        public uint ConnectorInstance;
+        public fixed char MonitorFriendlyDeviceName[64];
+        public fixed char MonitorDevicePath[128];
+    }
+
+    private const int ModeInfoSize = 64; // DISPLAYCONFIG_MODE_INFO (中身は使わない)
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes);
+
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int QueryDisplayConfig(uint flags, ref uint numPaths, PathInfo* paths, ref uint numModes, byte* modes, IntPtr topologyId);
+
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int DisplayConfigGetDeviceInfo(DeviceInfoHeader* packet);
+
+    /// <summary>
+    /// \\.\DISPLAYn → (モニタのデバイスパス, モニタ名)。デバイスパスは機種と接続ポートを含むので、
+    /// 入力切替などで DISPLAYn の番号が振り直されても同じ物理モニタを指す。取れなければ空の辞書。
+    /// </summary>
+    public static unsafe Dictionary<string, (string Path, string Name)> MonitorIds()
+    {
+        var result = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            const uint QDC_ONLY_ACTIVE_PATHS = 2;
+            const int ERROR_INSUFFICIENT_BUFFER = 122;
+            PathInfo[] paths;
+            uint np;
+            for (int retry = 0; ; retry++)
+            {
+                if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out np, out var nm) != 0) return result;
+                paths = new PathInfo[Math.Max(1, np)];
+                var modes = new byte[Math.Max(1, nm) * ModeInfoSize];
+                int rc;
+                fixed (PathInfo* pp = paths)
+                fixed (byte* mp = modes)
+                    rc = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, pp, ref nm, mp, IntPtr.Zero);
+                if (rc == 0) break;
+                if (rc != ERROR_INSUFFICIENT_BUFFER || retry >= 3) return result;
+            }
+            for (int i = 0; i < np; i++)
+            {
+                var src = new SourceDeviceName();
+                src.Header = new DeviceInfoHeader { Type = 1 /* GET_SOURCE_NAME */, Size = (uint)sizeof(SourceDeviceName), AdapterId = paths[i].Source.AdapterId, Id = paths[i].Source.Id };
+                if (DisplayConfigGetDeviceInfo(&src.Header) != 0) continue;
+                var gdi = new string(src.ViewGdiDeviceName);
+                if (gdi.Length == 0 || result.ContainsKey(gdi)) continue; // 複製表示は最初の 1 台
+
+                var tgt = new TargetDeviceName();
+                tgt.Header = new DeviceInfoHeader { Type = 2 /* GET_TARGET_NAME */, Size = (uint)sizeof(TargetDeviceName), AdapterId = paths[i].Target.AdapterId, Id = paths[i].Target.Id };
+                if (DisplayConfigGetDeviceInfo(&tgt.Header) != 0) continue;
+                result[gdi] = (new string(tgt.MonitorDevicePath), new string(tgt.MonitorFriendlyDeviceName));
+            }
+        }
+        catch (Exception ex) { Log.Write("QueryDisplayConfig failed: " + ex.Message); }
+        return result;
+    }
+}
+
+/// <summary>接続中のモニタ (Screen + デバイスパス) と、「表示ディスプレイ」の保存値からの Screen の解決</summary>
+internal static class Displays
+{
+    /// <summary>番号付けの順 (左から右) に並べた接続中のモニタ。設定画面の「ディスプレイ n」とホットキーの数字はこの順</summary>
+    public static List<MonitorInfo> Current()
+    {
+        var ids = Native.MonitorIds();
+        return DisplayRule.Ordered(Screen.AllScreens.Select(sc =>
+        {
+            ids.TryGetValue(sc.DeviceName, out var v);
+            return new MonitorInfo(sc.DeviceName, v.Path ?? "", v.Name ?? "", sc.Bounds, sc.Primary);
+        }));
+    }
+
+    /// <summary>保存値に当たる Screen。自動、または接続されていない場合は null</summary>
+    public static Screen? Find(string? setting)
+    {
+        if (string.IsNullOrEmpty(setting)) return null;
+        if (setting == DisplayRule.Primary) return Screen.PrimaryScreen;
+        var m = DisplayRule.Resolve(setting, Current());
+        return m == null ? null : Screen.AllScreens.FirstOrDefault(sc => sc.DeviceName.Equals(m.DeviceName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>画面に出す名前 (例: "DELL U2723QE 3840x2160")</summary>
+    public static string Label(MonitorInfo m) =>
+        (m.FriendlyName.Length > 0 ? m.FriendlyName + " " : "") + $"{m.Bounds.Width}x{m.Bounds.Height}";
 }
 
 /// <summary>グローバルホットキー受信用の不可視ウィンドウ。</summary>

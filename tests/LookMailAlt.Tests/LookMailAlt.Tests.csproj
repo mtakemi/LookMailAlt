@@ -30,6 +30,7 @@
     <Compile Include="..\..\src\LookMailAlt\Lang.cs" Link="Src\Lang.cs" />
     <Compile Include="..\..\src\LookMailAlt\SafeUrl.cs" Link="Src\SafeUrl.cs" />
     <Compile Include="..\..\src\LookMailAlt\AppVersion.cs" Link="Src\AppVersion.cs" />
+    <Compile Include="..\..\src\LookMailAlt\DisplayRule.cs" Link="Src\DisplayRule.cs" />
   </ItemGroup>
 
   <ItemGroup>

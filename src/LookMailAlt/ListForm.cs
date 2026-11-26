@@ -377,12 +377,7 @@ internal sealed class ListForm : Form
     }
 
     /// <summary>設定で指定されたディスプレイ。自動、または接続されていない場合は null</summary>
-    public static Screen? ChosenScreen(string display)
-    {
-        if (string.IsNullOrEmpty(display)) return null;
-        if (display == "primary") return Screen.PrimaryScreen;
-        return Screen.AllScreens.FirstOrDefault(sc => sc.DeviceName.Equals(display, StringComparison.OrdinalIgnoreCase));
-    }
+    public static Screen? ChosenScreen(string display) => Displays.Find(display);
 
     private float CurrentScale => DeviceDpi / 96f;
 

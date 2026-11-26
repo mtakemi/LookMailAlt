@@ -297,18 +297,30 @@ internal sealed class SettingsForm : Form
         void Add(string value, string text) { _displayValues.Add(value); _display.Items.Add(text); }
         Add("", L.T("自動 (新着=メイン、操作時=マウス位置)", "Auto (new mail = main, otherwise = mouse position)"));
         Add("primary", L.T("メインディスプレイ", "Main display"));
-        var screens = Screen.AllScreens;
-        for (int i = 0; i < screens.Length; i++)
+        // 番号は左から順 (Windows の番号は入力切替などで振り直されるので使わない)。値はモニタのデバイスパス + メインから見た方向
+        var monitors = Displays.Current();
+        for (int i = 0; i < monitors.Count; i++)
         {
-            var sc = screens[i];
-            Add(sc.DeviceName, L.T($"ディスプレイ {i + 1}: {sc.Bounds.Width}x{sc.Bounds.Height}{(sc.Primary ? " (メイン)" : "")}",
-                $"Display {i + 1}: {sc.Bounds.Width}x{sc.Bounds.Height}{(sc.Primary ? " (main)" : "")}"));
+            var m = monitors[i];
+            var label = Displays.Label(m);
+            Add(DisplayRule.ToSetting(m, monitors), L.T($"ディスプレイ {i + 1}: {label}{(m.Primary ? " (メイン)" : "")}",
+                $"Display {i + 1}: {label}{(m.Primary ? " (main)" : "")}"));
         }
-        var idx = _displayValues.FindIndex(v => v.Equals(_s.Display ?? "", StringComparison.OrdinalIgnoreCase));
+        var saved = _s.Display ?? "";
+        int idx;
+        if (saved == DisplayRule.Auto || saved == DisplayRule.Primary) idx = _displayValues.IndexOf(saved);
+        else
+        {
+            // 保存値に当たるモニタを選ぶ (以前の形式 \\.\DISPLAYn の値も、保存し直すと新しい形式になる)
+            var hit = DisplayRule.Resolve(saved, monitors);
+            idx = hit == null ? -1 : 2 + monitors.IndexOf(hit);
+        }
         if (idx < 0)
         {
             // 今は接続されていないディスプレイ: 選択を保持する (表示時は自動扱い)
-            Add(_s.Display!, L.T($"{_s.Display} (未接続 → 自動)", $"{_s.Display} (not connected → auto)"));
+            var name = DisplayRule.SavedName(saved);
+            if (name.Length == 0) name = L.T("ディスプレイ", "Display");
+            Add(saved, L.T($"{name} (未接続 → 自動)", $"{name} (not connected → auto)"));
             idx = _displayValues.Count - 1;
         }
         _display.SelectedIndex = idx;
@@ -431,7 +443,7 @@ internal sealed class SettingsForm : Form
         var dispMods = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         dispMods.Controls.AddRange([_dispCtrl, _dispShift, _dispAlt, new Label { Text = "+ 1 ~ 9", AutoSize = true, Padding = new Padding(0, 4, 0, 0) }]);
         Ui.Row(g, L.T("ホットキー (表示ディスプレイ):", "Hotkey (choose display):"), dispMods);
-        Ui.Row(g, "", new Label { Text = L.T("数字 = 「表示ディスプレイ」の番号。設定の変更か再起動まで、一覧をそのディスプレイに出す。\nCtrl か Alt を含める (含まない時は無効)。",
+        Ui.Row(g, "", new Label { Text = L.T("数字 = 「表示ディスプレイ」の番号 (左から順)。設定の変更か再起動まで、一覧をそのディスプレイに出す。\nCtrl か Alt を含める (含まない時は無効)。",
             "Digit = number in \"Display\". Shows the list on that display until settings change or restart.\nMust include Ctrl or Alt (otherwise disabled)."),
             AutoSize = true, ForeColor = SystemColors.GrayText });
         Ui.Row(g, "", _checkOnStart);

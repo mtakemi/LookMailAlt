@@ -203,17 +203,18 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// 修飾キー + 数字で指定したディスプレイ (Screen.DeviceName)。設定の「表示ディスプレイ」より優先する。
+    /// 修飾キー + 数字で指定したディスプレイ (設定の「表示ディスプレイ」と同じ形式。モニタのデバイスパスで覚えるので、
+    /// 入力切替で \\.\DISPLAYn の番号が振り直されても同じモニタに出る)。設定の「表示ディスプレイ」より優先する。
     /// 保存しない: 設定を変更する (ApplySettings) か再起動するまで有効。
     /// </summary>
     public string? DisplayOverride { get; private set; }
 
-    /// <summary>修飾キー + n: n 番目のディスプレイ (設定画面の「ディスプレイ n」と同じ番号) に一覧を出す</summary>
+    /// <summary>修飾キー + n: n 番目のディスプレイ (設定画面の「ディスプレイ n」と同じ番号 = 左から n 番目) に一覧を出す</summary>
     private void ShowOnDisplay(int n)
     {
-        var screens = Screen.AllScreens;
-        if (n < 1 || n > screens.Length) return;
-        DisplayOverride = screens[n - 1].DeviceName;
+        var monitors = Displays.Current();
+        if (n < 1 || n > monitors.Count) return;
+        DisplayOverride = DisplayRule.ToSetting(monitors[n - 1], monitors);
         Log.Write($"display override: {n} ({DisplayOverride})");
         _list.ShowAgain(activate: true);
     }
