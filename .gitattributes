@@ -1,0 +1,7 @@
+# コンテナ (Linux) の sh で実行するスクリプトは、Windows で clone しても LF のまま
+*.sh text eol=lf
+# GitHub Actions のワークフロー
+*.yml text eol=lf
+*.yaml text eol=lf
+# アイコンはバイナリ
+*.ico binary

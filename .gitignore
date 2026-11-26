@@ -1,0 +1,14 @@
+bin/
+obj/
+dist/
+*.user
+.vs/
+CLAUDE.md
+# 実行時に exe と同じフォルダに作られるファイル (パスワード (DPAPI 暗号化)・メールのヘッダを含む)
+LookMailAlt.settings.json
+LookMailAlt.state.json
+LookMailAlt.log
+# 改名前の名前 (起動時に新しい名前へ移される)
+LookMail.settings.json
+LookMail.state.json
+LookMail.log

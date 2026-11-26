@@ -1,0 +1,12 @@
+# Build environment: docker compose up -d && docker compose exec -T sdk sh /work/build.sh
+services:
+  sdk:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    working_dir: /work
+    volumes:
+      - .:/work
+      - nuget-cache:/root/.nuget/packages
+    command: sleep infinity
+
+volumes:
+  nuget-cache:

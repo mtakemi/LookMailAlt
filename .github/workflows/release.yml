@@ -1,0 +1,77 @@
+# v で始まるタグ (v1.0.0 / v1.1.0-beta.1 など) を push すると、
+# テスト → ビルド → zip と SHA256 を作成 → GitHub Release を「下書き」で作成する。
+# 下書きは Releases 画面で中身を確認してから「Publish release」で公開する。
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write       # Release の作成とファイルの添付
+  id-token: write       # attestation (ビルド来歴の証明) 用
+  attestations: write   # 同上
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check tag
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          # 1.2.3 または 1.2.3-beta.1 の形だけ受け付ける
+          echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+            || { echo "タグの形式が正しくありません: $GITHUB_REF_NAME"; exit 1; }
+          # タグの 1.2.3 部分 (-beta.1 などを除く) が csproj の <Version> と一致すること
+          # (ローカルでビルドした exe と同じバージョンにするため。リリース前に csproj を更新する)
+          CSPROJ_VER=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/LookMailAlt/LookMailAlt.csproj)
+          [ "${VER%%-*}" = "$CSPROJ_VER" ] \
+            || { echo "タグ ($VER) と csproj の Version ($CSPROJ_VER) が一致しません"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      # ローカルと同じ compose.yaml の sdk コンテナ (mcr.microsoft.com/dotnet/sdk:10.0) を使う
+      - name: Test
+        run: docker compose run --rm -T sdk sh /work/test.sh
+
+      - name: Build
+        run: docker compose run --rm -T sdk sh /work/build.sh "-p:Version=$VER" -p:ContinuousIntegrationBuild=true
+
+      - name: Package
+        run: |
+          ZIP="LookMailAlt-$VER-win-x64.zip"
+          mkdir pkg
+          # README のリンク先 (docs/) も入れる
+          cp -r dist/LookMailAlt.exe README.md LICENSE THIRD-PARTY-NOTICES.md docs pkg/
+          (cd pkg && zip -r "../$ZIP" .)
+          sha256sum "$ZIP" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      # 「この zip はこのリポジトリのこのコミットから Actions でビルドした」ことの証明。
+      # 確認: gh attestation verify <zip> -R <owner>/<repo>
+      # (非公開リポジトリでは有料プランが必要。使わない場合はこのステップと id-token / attestations の権限を消す)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ env.ZIP }}
+
+      - name: Create release (draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=""
+          case "$VER" in *-*) PRE="--prerelease" ;; esac
+          cat > notes.md <<'EOF'
+          ## 動作環境
+          - Windows 11 (x64)
+          - [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64) が必要です。`winget install Microsoft.DotNet.DesktopRuntime.10` でも入ります
+
+          コード署名をしていないため、初回起動時に SmartScreen の警告が出ることがあります
+          (「詳細情報」→「実行」)。ダウンロードしたファイルは SHA256SUMS.txt で確認できます。
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$ZIP" SHA256SUMS.txt \
+            --draft $PRE \
+            --title "LookMailAlt $VER" \
+            --notes-file notes.md \
+            --generate-notes
