@@ -63,7 +63,7 @@ public class LangTests : IDisposable
         L.Apply("en");
         Assert.Equal("Timed out", MailChecker.Describe(new TimeoutException()));
         Assert.StartsWith("Authentication failed", MailChecker.Describe(new MailKit.Security.AuthenticationException()));
-        Assert.Contains("without sending the password", new MailChecker.InsecureConnectionException().Message);
+        Assert.Contains("without sending the password", new MailChecker.InsecureConnectionException(oauth: false).Message);
     }
 
     [Fact]

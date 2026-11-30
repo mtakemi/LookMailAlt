@@ -14,7 +14,7 @@
     <AssemblyName>LookMailAlt</AssemblyName>
     <RootNamespace>LookMailAlt</RootNamespace>
     <!-- LookMail (v1.2.4) の後継と誤解されないよう、別ソフトとして 1.0.0 から -->
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>LookMailAlt</Product>
     <Description>Mail checker &amp; reader for Windows 11</Description>
     <ApplicationIcon>LookMailAlt.ico</ApplicationIcon>
@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <PackageReference Include="MailKit" Version="4.18.2" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.92.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
   </ItemGroup>
 

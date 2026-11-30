@@ -5,6 +5,8 @@ namespace LookMailAlt;
 
 public enum MailProtocol { Pop3, Imap }
 public enum SecurityMode { None, SslOnConnect, StartTls, Auto }
+/// <summary>認証方法。Microsoft = Outlook.com / Microsoft 365 のサインイン (OAuth2, XOAUTH2)</summary>
+public enum AuthMethod { Password, Microsoft }
 public enum PopupPosition { BottomRight, BottomLeft, TopRight, TopLeft, Center, Remember }
 public enum ShowEffect { None, Fade, Slide, Roll }
 public enum ShowDirection { Horizontal, Vertical }
@@ -17,11 +19,13 @@ public sealed class Account
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public bool Enabled { get; set; } = true;
-    public MailProtocol Protocol { get; set; } = MailProtocol.Pop3;
+    // 新規アカウントの既定は IMAP (SSL/TLS 993)。LookMail の INI から取り込んだアカウントは POP3
+    public MailProtocol Protocol { get; set; } = MailProtocol.Imap;
     public string Host { get; set; } = "";
-    public int Port { get; set; } = 995;
+    public int Port { get; set; } = 993;
     public SecurityMode Security { get; set; } = SecurityMode.SslOnConnect;
     public string User { get; set; } = "";
+    public AuthMethod Auth { get; set; } = AuthMethod.Password;
     /// <summary>DPAPI (CurrentUser) protected, base64.</summary>
     public string ProtectedPassword { get; set; } = "";
     public bool UseApop { get; set; }

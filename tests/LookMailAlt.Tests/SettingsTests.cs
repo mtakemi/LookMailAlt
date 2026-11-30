@@ -105,12 +105,13 @@ public class SettingsModelTests
     public void Json_EnumsAreStrings_AndRoundTrip()
     {
         var s = new AppSettings { Position = PopupPosition.TopLeft, Display = @"\\.\DISPLAY1" };
-        s.Accounts.Add(new Account { Name = "n", Protocol = MailProtocol.Imap, Security = SecurityMode.StartTls, Host = "imap.example.com" });
+        s.Accounts.Add(new Account { Name = "n", Protocol = MailProtocol.Imap, Security = SecurityMode.StartTls, Host = "imap.example.com", Auth = AuthMethod.Microsoft });
         s.Filters.Add(new MailFilter { Pattern = "日本語", Action = FilterAction.Color, BackColor = "" });
 
         var json = JsonSerializer.Serialize(s, Store.JsonOptions);
         Assert.Contains("\"Imap\"", json);
         Assert.Contains("\"StartTls\"", json);
+        Assert.Contains("\"Auth\": \"Microsoft\"", json);
         Assert.Contains("\"TopLeft\"", json);
         Assert.Contains("日本語", json); // エスケープせずに保存 (人が読める)
         Assert.DoesNotContain("DisplayName", json);
@@ -120,6 +121,7 @@ public class SettingsModelTests
         Assert.Equal(@"\\.\DISPLAY1", back.Display);
         Assert.Equal(MailProtocol.Imap, back.Accounts[0].Protocol);
         Assert.Equal(SecurityMode.StartTls, back.Accounts[0].Security);
+        Assert.Equal(AuthMethod.Microsoft, back.Accounts[0].Auth);
         Assert.Equal("", back.Filters[0].BackColor);
     }
 
@@ -128,6 +130,10 @@ public class SettingsModelTests
     {
         var back = JsonSerializer.Deserialize<AppSettings>("{\"Accounts\":[{\"Host\":\"h\"}]}", Store.JsonOptions)!;
         Assert.Equal(200, back.Accounts[0].MaxMessages);
+        Assert.Equal(AuthMethod.Password, back.Accounts[0].Auth); // 認証方法を追加する前の設定はパスワード
+        Assert.Equal(MailProtocol.Imap, back.Accounts[0].Protocol); // 新規の既定は IMAP / SSL/TLS 993
+        Assert.Equal(993, back.Accounts[0].Port);
+        Assert.Equal(SecurityMode.SslOnConnect, back.Accounts[0].Security);
         Assert.Equal(10, back.AutoCloseSeconds);
     }
 

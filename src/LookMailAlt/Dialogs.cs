@@ -319,6 +319,14 @@ internal sealed class AccountDialog : Form
     private readonly CheckBox _apop = new() { Text = L.T("APOP を使う", "Use APOP"), AutoSize = true };
     private readonly CheckBox _insecure = new() { Text = L.T("証明書エラーを無視する (自宅サーバ等)", "Ignore certificate errors (e.g. home server)"), AutoSize = true };
     private readonly ComboBox _proto = Ui.Combo("POP3", "IMAP");
+    // 0 = 手動設定、1 以降 = MailServices.All の順
+    private readonly ComboBox _service = Ui.Combo(new[] { L.T("手動設定", "Manual") }.Concat(MailServices.All.Select(s => s.Name)).ToArray());
+    private readonly Label _serviceNote = new() { AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = SystemColors.GrayText };
+    // enum AuthMethod の順 (Password, Microsoft)
+    private readonly ComboBox _auth = Ui.Combo(L.T("パスワード", "Password"), L.T("Microsoft でサインイン (Outlook.com / Microsoft 365)", "Microsoft sign-in (Outlook.com / Microsoft 365)"));
+    private readonly Button _signIn;
+    private readonly Label _signInStatus = new() { AutoSize = true, MaximumSize = new Size(360, 0), Anchor = AnchorStyles.Left };
+    private CancellationTokenSource? _signInCts;
     private readonly ComboBox _sec = Ui.Combo(L.T("なし (平文)", "None (plain text)"), "SSL/TLS", "STARTTLS", L.T("自動 (暗号化できなければ中止)", "Auto (stop if not encrypted)"));
     private readonly NumericUpDown _port, _interval, _max;
     private readonly ColorButton _color;
@@ -333,16 +341,21 @@ internal sealed class AccountDialog : Form
         _interval = Ui.Number(1, 1440, src.IntervalMinutes);
         _max = Ui.Number(10, 5000, src.MaxMessages);
         _color = new ColorButton(ColorUtil.Parse(src.Color, Color.Lime));
+        _signIn = Ui.Button(L.T("サインイン...", "Sign in..."), async (_, _) => await SignInAsync());
 
         var g = Ui.Grid();
         Ui.Row(g, "", _enabled);
         Ui.Row(g, L.T("表示名:", "Name:"), _name);
+        Ui.Row(g, L.T("サーバ:", "Server:"), _service);
+        Ui.Row(g, "", _serviceNote);
         Ui.Row(g, L.T("プロトコル:", "Protocol:"), _proto);
-        Ui.Row(g, L.T("サーバ:", "Server:"), _host);
+        Ui.Row(g, L.T("ホスト名:", "Host name:"), _host);
         Ui.Row(g, L.T("暗号化:", "Encryption:"), _sec);
         Ui.Row(g, L.T("ポート:", "Port:"), _port);
+        Ui.Row(g, L.T("認証:", "Authentication:"), _auth);
         Ui.Row(g, L.T("ユーザ:", "User:"), _user);
         Ui.Row(g, L.T("パスワード:", "Password:"), _pass);
+        Ui.Row(g, "", Ui.Flow(_signIn, _signInStatus));
         Ui.Row(g, "", _apop);
         Ui.Row(g, "", _insecure);
         Ui.Row(g, L.T("チェック間隔(分):", "Check every (min):"), _interval);
@@ -353,6 +366,8 @@ internal sealed class AccountDialog : Form
         Ui.Row(g, "", Ui.Flow(test, _testResult));
         g.Width = 480;
         _host.Width = 300;
+        _auth.Width = 340;
+        _service.Width = 300;
 
         _loading = true;
         _enabled.Checked = src.Enabled;
@@ -361,22 +376,54 @@ internal sealed class AccountDialog : Form
         _host.Text = src.Host;
         _sec.SelectedIndex = (int)src.Security;
         _user.Text = src.User;
+        _auth.SelectedIndex = (int)src.Auth;
         _pass.PlaceholderText = string.IsNullOrEmpty(src.ProtectedPassword) ? "" : L.T("(変更しない場合は空欄)", "(leave blank to keep)");
         _apop.Checked = src.UseApop;
         _insecure.Checked = src.AcceptInvalidCertificate;
         _folder.Text = src.Folder;
+        _service.SelectedIndex = MailServices.Detect(src) is { } detected ? ServiceIndex(detected) : 0;
         _loading = false;
         UpdateEnabled();
 
-        _proto.SelectedIndexChanged += (_, _) => { AutoPort(); UpdateEnabled(); };
+        _service.SelectedIndexChanged += (_, _) => { ApplyService(); UpdateEnabled(); _ = ShowSignInStatusAsync(); };
+        _proto.SelectedIndexChanged += (_, _) =>
+        {
+            // サービスを選んでいる時はそのプロトコルのサーバに切り替える (iCloud の POP3 など対応していなければ手動設定へ)
+            if (SelectedService is { } s && !s.Supports((MailProtocol)_proto.SelectedIndex)) _service.SelectedIndex = 0;
+            else if (SelectedService != null) ApplyService();
+            else AutoPort();
+            UpdateEnabled();
+        };
+        _auth.SelectedIndexChanged += (_, _) => { AutoMicrosoft(); UpdateEnabled(); _ = ShowSignInStatusAsync(); };
+        FormClosed += (_, _) => _signInCts?.Cancel();
+        _ = ShowSignInStatusAsync();
         _sec.SelectedIndexChanged += (_, _) => AutoPort();
 
         Ui.FinishDialog(this, g, Ui.OkCancel(this, Validate2));
     }
 
+    private MailService? SelectedService => _service.SelectedIndex > 0 ? MailServices.All[_service.SelectedIndex - 1] : null;
+
+    private static int ServiceIndex(MailService s) => MailServices.All.ToList().IndexOf(s) + 1;
+
+    /// <summary>選んだサービスのホスト名・ポート・暗号化・認証を入れる (手動設定に戻した時は今の値を残す)</summary>
+    private void ApplyService()
+    {
+        if (_loading || SelectedService is not { } s) return;
+        if (!s.Supports((MailProtocol)_proto.SelectedIndex)) _proto.SelectedIndex = (int)MailProtocol.Imap; // POP 非対応なら IMAP に
+        var tmp = new Account { Protocol = (MailProtocol)_proto.SelectedIndex };
+        s.ApplyTo(tmp);
+        _loading = true;
+        _host.Text = tmp.Host;
+        _sec.SelectedIndex = (int)tmp.Security;
+        _port.Value = tmp.Port;
+        _auth.SelectedIndex = (int)tmp.Auth;
+        _loading = false;
+    }
+
     private void AutoPort()
     {
-        if (_loading) return;
+        if (_loading || SelectedService != null) return;
         var known = new[] { 110, 995, 143, 993 };
         if (known.Contains((int)_port.Value))
             _port.Value = Account.DefaultPort((MailProtocol)_proto.SelectedIndex, (SecurityMode)_sec.SelectedIndex);
@@ -385,8 +432,68 @@ internal sealed class AccountDialog : Form
     private void UpdateEnabled()
     {
         var imap = _proto.SelectedIndex == 1;
-        _apop.Enabled = !imap;
+        var ms = _auth.SelectedIndex == (int)AuthMethod.Microsoft;
+        // サービスを選んでいる時はホスト名・暗号化・ポート・認証を固定 (変えたい時は「手動設定」)
+        var manual = SelectedService == null;
+        _host.Enabled = _sec.Enabled = _port.Enabled = _auth.Enabled = manual;
+        _serviceNote.Text = SelectedService?.Note ?? L.T("ホスト名・暗号化・ポートを入力してください。", "Enter the host name, encryption and port.");
+        _apop.Enabled = !imap && !ms;
+        // 証明書エラーの無視は手動設定のパスワード認証だけ (MailChecker.AllowsInvalidCertificate と同じ条件)
+        _insecure.Enabled = manual && !ms;
+        _pass.Enabled = !ms;
+        _signIn.Enabled = ms;
+        _signInStatus.Visible = ms;
         _folder.Enabled = imap;
+    }
+
+    /// <summary>手動設定で Microsoft のサインインを選んだら暗号化を SSL/TLS に。ホスト名が空なら Outlook.com / Microsoft 365 を選ぶ</summary>
+    private void AutoMicrosoft()
+    {
+        if (_loading || SelectedService != null || _auth.SelectedIndex != (int)AuthMethod.Microsoft) return;
+        if (_host.Text.Trim().Length == 0) { _service.SelectedIndex = ServiceIndex(MailServices.Microsoft); return; }
+        if ((SecurityMode)_sec.SelectedIndex is SecurityMode.None or SecurityMode.Auto) _sec.SelectedIndex = (int)SecurityMode.SslOnConnect;
+    }
+
+    private async Task ShowSignInStatusAsync()
+    {
+        if (_auth.SelectedIndex != (int)AuthMethod.Microsoft || _signInCts != null) return;
+        var user = _user.Text.Trim();
+        var signedIn = user.Length > 0 && await MicrosoftAuth.IsSignedInAsync(user);
+        if (_signInCts != null || IsDisposed) return;
+        _signInStatus.ForeColor = signedIn ? Color.Green : SystemColors.ControlText;
+        _signInStatus.Text = signedIn ? L.T("サインイン済み", "Signed in") : L.T("未サインイン", "Not signed in");
+    }
+
+    private async Task SignInAsync()
+    {
+        // サインイン中にもう一度押したら中止 (ブラウザを閉じただけでは終わらないため)
+        if (_signInCts != null) { _signInCts.Cancel(); return; }
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        _signInCts = cts;
+        var text = _signIn.Text;
+        _signIn.Text = L.T("中止", "Cancel");
+        _signInStatus.ForeColor = SystemColors.ControlText;
+        _signInStatus.Text = L.T("ブラウザでサインインしてください...", "Sign in using your browser...");
+        try
+        {
+            var user = await MicrosoftAuth.SignInAsync(_user.Text, cts.Token);
+            if (IsDisposed) return;
+            _user.Text = user;
+            _signInStatus.ForeColor = Color.Green;
+            _signInStatus.Text = L.T("サインインしました: ", "Signed in: ") + user;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("sign-in failed: " + ex);
+            if (IsDisposed) return;
+            _signInStatus.ForeColor = Color.Firebrick;
+            _signInStatus.Text = MicrosoftAuth.Describe(ex);
+        }
+        finally
+        {
+            _signInCts = null;
+            if (!IsDisposed) _signIn.Text = text;
+        }
     }
 
     private void Store(Account a)
@@ -402,6 +509,7 @@ internal sealed class AccountDialog : Form
         a.Security = (SecurityMode)_sec.SelectedIndex;
         a.Port = (int)_port.Value;
         a.User = _user.Text.Trim();
+        a.Auth = (AuthMethod)_auth.SelectedIndex;
         if (_pass.Text.Length > 0) a.ProtectedPassword = Secret.Protect(_pass.Text);
         a.UseApop = _apop.Checked;
         a.AcceptInvalidCertificate = _insecure.Checked;
@@ -416,6 +524,11 @@ internal sealed class AccountDialog : Form
         if (_host.Text.Trim().Length == 0 || _user.Text.Trim().Length == 0)
         {
             MessageBox.Show(this, L.T("サーバとユーザを入力してください。", "Enter the server and user."), "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (_auth.SelectedIndex == (int)AuthMethod.Microsoft && !MailServices.IsMicrosoftHost(_host.Text))
+        {
+            MessageBox.Show(this, new MailChecker.UntrustedHostException(_host.Text.Trim()).Message, "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
         Store(Result);
@@ -438,7 +551,7 @@ internal sealed class AccountDialog : Form
         catch (Exception ex)
         {
             _testResult.ForeColor = Color.Firebrick;
-            _testResult.Text = L.T("失敗: ", "Failed: ") + MailChecker.Describe(ex);
+            _testResult.Text = L.T("失敗: ", "Failed: ") + MailChecker.Describe(ex, tmp);
         }
         finally { UseWaitCursor = false; }
     }

@@ -7,6 +7,8 @@
 | [MailKit](https://github.com/jstedfast/MailKit) | 4.18.2 | .NET Foundation and Contributors | MIT |
 | [MimeKit](https://github.com/jstedfast/MimeKit) | 4.18.2 | .NET Foundation and Contributors | MIT |
 | [BouncyCastle.Cryptography](https://github.com/bcgit/bc-csharp) | 2.7.0 | Copyright © Legion of the Bouncy Castle Inc. 2000-2026 | MIT |
+| [Microsoft.Identity.Client (MSAL.NET)](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet) | 4.92.0 | © Microsoft Corporation. All rights reserved. | MIT |
+| [Microsoft.IdentityModel.Abstractions](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet) | 8.14.0 | © Microsoft Corporation. All rights reserved. | MIT |
 | [.NET](https://github.com/dotnet/runtime) apphost (exe の起動部分、Microsoft.NETCore.App.Host.win-x64) | 10.0.15 | © Microsoft Corporation. All rights reserved. / Copyright (c) .NET Foundation and Contributors | MIT |
 
 [System.Security.Cryptography.ProtectedData](https://github.com/dotnet/runtime) (パスワードの暗号化 DPAPI、MIT) は .NET 10 Desktop Runtime に含まれるものを使うため、exe には含まれていません。

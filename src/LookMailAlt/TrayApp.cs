@@ -34,6 +34,7 @@ internal sealed class TrayApp : ApplicationContext
         Settings = Store.LoadSettings();
         L.Apply(Settings.Language); // 画面を作る前に言語を決める (変更は再起動で反映)
         Log.Enabled = Settings.EnableLog;
+        MicrosoftAuth.Install();
         // 一覧を保存しない設定 (既定) では、起動時は空から始めてサーバから取り直す
         Items = Settings.SaveMailState ? Store.LoadState() : new();
         PruneState();
@@ -227,6 +228,9 @@ internal sealed class TrayApp : ApplicationContext
         {
             if (FindAccount(a.Id)?.LastCheckedUtc is { } t && (a.LastCheckedUtc == null || t > a.LastCheckedUtc)) a.LastCheckedUtc = t;
         }
+        // Microsoft のサインインを使うアカウントを消した・パスワードに戻した: 保存したトークンも消す
+        var msUsers = new Func<AppSettings, IEnumerable<string>>(x => x.Accounts.Where(a => a.Auth == AuthMethod.Microsoft).Select(a => a.User.Trim().ToLowerInvariant()));
+        foreach (var user in msUsers(Settings).Except(msUsers(s)).ToList()) _ = MicrosoftAuth.SignOutAsync(user);
         var wasSaving = Settings.SaveMailState;
         Settings = s;
         // 一覧の保存を切り替えた: オンなら今の一覧をすぐ保存、オフなら保存済みの一覧 (メールのヘッダを含む) を消す
@@ -341,7 +345,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         catch (Exception ex) when (!_cts.IsCancellationRequested)
         {
-            var msg = MailChecker.Describe(ex);
+            var msg = MailChecker.Describe(ex, a);
             _errors[a.Id] = msg;
             Log.Write($"[{a.DisplayName}] check failed: {ex}");
             if (manual) _tray.ShowBalloonTip(5000, "LookMailAlt - " + a.DisplayName, msg, ToolTipIcon.Warning);

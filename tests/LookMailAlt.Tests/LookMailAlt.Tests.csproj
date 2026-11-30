@@ -31,6 +31,7 @@
     <Compile Include="..\..\src\LookMailAlt\SafeUrl.cs" Link="Src\SafeUrl.cs" />
     <Compile Include="..\..\src\LookMailAlt\AppVersion.cs" Link="Src\AppVersion.cs" />
     <Compile Include="..\..\src\LookMailAlt\DisplayRule.cs" Link="Src\DisplayRule.cs" />
+    <Compile Include="..\..\src\LookMailAlt\MailServices.cs" Link="Src\MailServices.cs" />
   </ItemGroup>
 
   <ItemGroup>

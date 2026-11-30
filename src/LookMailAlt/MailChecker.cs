@@ -77,11 +77,13 @@ public static class MailChecker
         var client = new Pop3Client { Timeout = timeoutSec * 1000 };
         try
         {
-            if (a.AcceptInvalidCertificate) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
+            EnsureTrustedOAuthHost(a);
+            if (AllowsInvalidCertificate(a)) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
             await client.ConnectAsync(a.Host, a.Port, ToOptions(a.Security), ct);
             EnsureSecure(a, client.IsSecure);
             if (!a.UseApop) client.AuthenticationMechanisms.Remove("APOP");
-            await client.AuthenticateAsync(a.User, Secret.Unprotect(a.ProtectedPassword), ct);
+            if (a.Auth == AuthMethod.Microsoft) await client.AuthenticateAsync(await OAuthAsync(a, ct), ct);
+            else await client.AuthenticateAsync(a.User, Secret.Unprotect(a.ProtectedPassword), ct);
             return client;
         }
         catch
@@ -155,10 +157,12 @@ public static class MailChecker
         var client = new ImapClient { Timeout = timeoutSec * 1000 };
         try
         {
-            if (a.AcceptInvalidCertificate) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
+            EnsureTrustedOAuthHost(a);
+            if (AllowsInvalidCertificate(a)) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
             await client.ConnectAsync(a.Host, a.Port, ToOptions(a.Security), ct);
             EnsureSecure(a, client.IsSecure);
-            await client.AuthenticateAsync(a.User, Secret.Unprotect(a.ProtectedPassword), ct);
+            if (a.Auth == AuthMethod.Microsoft) await client.AuthenticateAsync(await OAuthAsync(a, ct), ct);
+            else await client.AuthenticateAsync(a.User, Secret.Unprotect(a.ProtectedPassword), ct);
             return client;
         }
         catch
@@ -221,16 +225,61 @@ public static class MailChecker
     /// 「自動」はサーバが STARTTLS に対応していないと黙って平文になるので、その場合は認証せずに中止する
     /// (パスワードを平文で送らない)。平文で良い場合は明示的に「なし」を選んでもらう。
     /// </summary>
-    private static void EnsureSecure(Account a, bool isSecure)
+    internal static void EnsureSecure(Account a, bool isSecure)
     {
-        if (a.Security == SecurityMode.Auto && !isSecure)
-            throw new InsecureConnectionException();
+        if (isSecure) return;
+        // Microsoft のサインイン (OAuth2) はアクセストークンを平文で送らない。「なし」でも中止する
+        if (a.Auth == AuthMethod.Microsoft) throw new InsecureConnectionException(oauth: true);
+        if (a.Security == SecurityMode.Auto) throw new InsecureConnectionException(oauth: false);
     }
 
-    public sealed class InsecureConnectionException()
-        : Exception(L.T(
+    public sealed class InsecureConnectionException(bool oauth)
+        : Exception(oauth
+            ? L.T("暗号化 (SSL/TLS・STARTTLS) できなかったため、サインイン情報を送らずに中止しました。Microsoft のサインインでは暗号化が必要です。",
+                "Could not encrypt the connection (SSL/TLS or STARTTLS), so the check was stopped without sending the sign-in token. Microsoft sign-in requires encryption.")
+            : L.T(
             "暗号化 (SSL/TLS・STARTTLS) できなかったため、パスワードを送らずに中止しました。暗号化なしで良い場合は、アカウント設定の暗号化を「なし」にしてください。",
             "Could not encrypt the connection (SSL/TLS or STARTTLS), so the check was stopped without sending the password. If an unencrypted connection is acceptable, set Encryption to \"None\" in the account settings."));
+
+    /// <summary>
+    /// 「証明書エラーを無視する」を使ってよいか。手動設定のパスワード認証 (自宅サーバ等) だけ。
+    /// Microsoft のサインインと、サーバの一覧から選んだサービス (どれも正規の証明書) では無視しない
+    /// (中間者にトークン・パスワードを渡さないため)。
+    /// </summary>
+    public static bool AllowsInvalidCertificate(Account a) =>
+        a.AcceptInvalidCertificate && a.Auth == AuthMethod.Password && MailServices.Detect(a) == null;
+
+    /// <summary>
+    /// Microsoft のサインインのトークンは Microsoft のサーバ (<see cref="MailServices.MicrosoftHosts"/>) にだけ送る。
+    /// ほかのホストに送ると、受け取った側がそのトークンで Outlook のメールボックスを読み書きできてしまうため、接続する前に中止する。
+    /// </summary>
+    internal static void EnsureTrustedOAuthHost(Account a)
+    {
+        if (a.Auth == AuthMethod.Microsoft && !MailServices.IsMicrosoftHost(a.Host))
+            throw new UntrustedHostException(a.Host);
+    }
+
+    public sealed class UntrustedHostException(string host)
+        : Exception(L.T($"Microsoft のサインインは Microsoft のサーバ ({MailServices.MicrosoftHost}) でしか使えません (サーバ: {host})。",
+            $"Microsoft sign-in can only be used with Microsoft's server ({MailServices.MicrosoftHost}) (server: {host})."));
+
+    /// <summary>
+    /// Microsoft のサインイン (OAuth2) のアクセストークンを返す処理。GUI 側 (MicrosoftAuth) が起動時に設定する。
+    /// 定期チェックから呼ばれるので、画面を出さずに (キャッシュ・リフレッシュトークンで) 取得できない時は SignInRequiredException を投げること。
+    /// </summary>
+    public static Func<Account, CancellationToken, Task<string>>? OAuthTokenProvider { get; set; }
+
+    private static async Task<SaslMechanismOAuth2> OAuthAsync(Account a, CancellationToken ct)
+    {
+        EnsureTrustedOAuthHost(a); // 接続前にも確かめているが、トークンを取る直前にもう一度
+        var provider = OAuthTokenProvider ?? throw new SignInRequiredException();
+        var token = await provider(a, ct);
+        return new SaslMechanismOAuth2(a.User, token);
+    }
+
+    public sealed class SignInRequiredException(string? detail = null)
+        : Exception(L.T("Microsoft へのサインインが必要です。アカウント設定で「サインイン」を押してください。",
+            "Microsoft sign-in is required. Open the account settings and press \"Sign in\".") + (string.IsNullOrEmpty(detail) ? "" : $" ({detail})"));
 
     private static SecureSocketOptions ToOptions(SecurityMode m) => m switch
     {
@@ -240,9 +289,12 @@ public static class MailChecker
         _ => SecureSocketOptions.Auto,
     };
 
-    public static string Describe(Exception ex) => ex switch
+    public static string Describe(Exception ex, Account? a = null) => ex switch
     {
-        InsecureConnectionException => ex.Message,
+        InsecureConnectionException or SignInRequiredException or UntrustedHostException => ex.Message,
+        AuthenticationException when a?.Auth == AuthMethod.Microsoft => L.T(
+            "認証に失敗しました (サインインしたアカウントとユーザが同じか、Outlook の設定で POP/IMAP が有効か確認してください)",
+            "Authentication failed (check that the user matches the signed-in account and that POP/IMAP is enabled in Outlook settings)"),
         AuthenticationException => L.T("認証に失敗しました (ユーザ名/パスワード/APOP 設定を確認してください)",
             "Authentication failed (check the user name, password and APOP setting)"),
         SslHandshakeException => L.T("SSL/TLS の接続に失敗しました (暗号化方式・ポート・証明書を確認してください)",

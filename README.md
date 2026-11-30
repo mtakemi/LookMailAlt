@@ -9,7 +9,7 @@ LookMail の代替 (Alternative) として作成しました。[^1]
 ## 特徴
 
 - LookMail と同じシンプルな一覧で、新着をフォーカスを奪わずにポップアップ表示
-- POP3 / APOP / IMAP、SSL/TLS・STARTTLS に対応
+- IMAP (新規アカウントの既定) / POP3 / APOP、SSL/TLS・STARTTLS に対応。Outlook.com / Microsoft 365 は Microsoft のサインイン (OAuth2) で
 - サーバ上のメールは変更・削除しない (一覧からの削除はローカルのみ)
 - LookMail.ini からアカウント・色・フィルタを取り込める (パスワードは再入力)
 - 画面の言語は日本語 / English を選べる

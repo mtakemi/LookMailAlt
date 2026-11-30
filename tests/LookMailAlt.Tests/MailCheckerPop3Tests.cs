@@ -108,6 +108,81 @@ public class MailCheckerPop3Tests
         Assert.DoesNotContain("APOP", server.CommandNames);
     }
 
+    // OAuthTokenProvider は static なので、触るテストはこのクラス (並列実行されない) にまとめる
+
+    [Theory]
+    [InlineData(SecurityMode.None)]
+    [InlineData(SecurityMode.SslOnConnect)]
+    public async Task MicrosoftSignIn_OtherHost_AbortsBeforeConnecting(SecurityMode security)
+    {
+        // Microsoft のサーバ以外にはトークンを送らない (受け取った側が Outlook のメールボックスを使えてしまう)
+        using var server = new FakePop3Server().WithMessages(1);
+        var a = AccountFor(server, security);
+        a.Auth = AuthMethod.Microsoft;
+        var calls = 0;
+        var saved = MailChecker.OAuthTokenProvider;
+        MailChecker.OAuthTokenProvider = (_, _) => { calls++; return Task.FromResult("token"); };
+        try
+        {
+            var ex = await Assert.ThrowsAsync<MailChecker.UntrustedHostException>(
+                () => MailChecker.CheckAsync(a, new HashSet<string>(), Timeout, Ct));
+            Assert.Equal(ex.Message, MailChecker.Describe(ex));
+            await Assert.ThrowsAsync<MailChecker.UntrustedHostException>(() => MailChecker.TestAsync(a, Timeout, Ct));
+            await Assert.ThrowsAsync<MailChecker.UntrustedHostException>(() => MailChecker.FetchMessageAsync(a, "uid1", Timeout, Ct));
+        }
+        finally { MailChecker.OAuthTokenProvider = saved; }
+
+        Assert.Equal(0, calls);
+        Assert.Empty(server.Commands); // 接続後のコマンドを 1 つも送っていない
+    }
+
+    [Theory]
+    [InlineData(SecurityMode.None)]
+    [InlineData(SecurityMode.Auto)]
+    [InlineData(SecurityMode.StartTls)]
+    public void MicrosoftSignIn_RequiresEncryption_EvenWhenNone(SecurityMode security)
+    {
+        var a = new Account { Auth = AuthMethod.Microsoft, Host = "outlook.office365.com", Security = security };
+        var ex = Assert.Throws<MailChecker.InsecureConnectionException>(() => MailChecker.EnsureSecure(a, isSecure: false));
+        Assert.Contains("サインイン情報を送らずに中止", ex.Message);
+        MailChecker.EnsureSecure(a, isSecure: true); // 暗号化されていれば通る
+    }
+
+    [Fact]
+    public void Password_None_AllowsPlaintext_AutoDoesNot()
+    {
+        MailChecker.EnsureSecure(new Account { Security = SecurityMode.None }, isSecure: false);
+        Assert.Throws<MailChecker.InsecureConnectionException>(() => MailChecker.EnsureSecure(new Account { Security = SecurityMode.Auto }, isSecure: false));
+    }
+
+    [Fact]
+    public void InvalidCertificate_OnlyForManualPasswordAccounts()
+    {
+        var home = new Account { Host = "prime.lan", Protocol = MailProtocol.Pop3, Port = 995, Security = SecurityMode.SslOnConnect, AcceptInvalidCertificate = true };
+        Assert.True(MailChecker.AllowsInvalidCertificate(home));
+        Assert.False(MailChecker.AllowsInvalidCertificate(new Account { Host = "prime.lan", AcceptInvalidCertificate = false }));
+
+        // Microsoft のサインインでは無視しない
+        var ms = new Account { Host = "outlook.office365.com", Auth = AuthMethod.Microsoft, AcceptInvalidCertificate = true };
+        Assert.False(MailChecker.AllowsInvalidCertificate(ms));
+
+        // 一覧から選べるサービス (Gmail など) でも無視しない
+        var gmail = new Account { Protocol = MailProtocol.Imap, AcceptInvalidCertificate = true };
+        MailServices.All.Single(s => s.Id == "gmail").ApplyTo(gmail);
+        Assert.False(MailChecker.AllowsInvalidCertificate(gmail));
+    }
+
+    [Fact]
+    public void SignInRequired_Describe()
+    {
+        var ex = new MailChecker.SignInRequiredException("invalid_grant");
+        Assert.StartsWith("Microsoft へのサインインが必要です", ex.Message);
+        Assert.EndsWith("(invalid_grant)", ex.Message);
+        Assert.Equal(ex.Message, MailChecker.Describe(ex));
+        var a = new Account { Auth = AuthMethod.Microsoft };
+        Assert.Contains("POP/IMAP が有効か", MailChecker.Describe(new MailKit.Security.AuthenticationException(), a));
+    }
+
     [Fact]
     public async Task Fetch_RetrievesBodyOfRequestedMail_WithoutModifyingServer()
     {
