@@ -14,7 +14,7 @@
     <AssemblyName>LookMailAlt</AssemblyName>
     <RootNamespace>LookMailAlt</RootNamespace>
     <!-- LookMail (v1.2.4) の後継と誤解されないよう、別ソフトとして 1.0.0 から -->
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Product>LookMailAlt</Product>
     <Description>Mail checker &amp; reader for Windows 11</Description>
     <ApplicationIcon>LookMailAlt.ico</ApplicationIcon>

@@ -37,6 +37,20 @@ public class MailCheckerPop3Tests
     }
 
     [Fact]
+    public async Task Check_AttachmentMarkFromHeaders()
+    {
+        // TOP n 0 のヘッダ (MIME-Version + multipart/mixed) から添付ありと推定する
+        using var server = new FakePop3Server();
+        server.Messages.Add(new FakePop3Server.Message("a1",
+            "Message-ID: <a1@test>\r\nFrom: a <a@example.com>\r\nSubject: pdf\r\nDate: Mon, 01 Jan 2024 10:00:00 +0900\r\n" +
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n" +
+            "--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n--b\r\nContent-Type: application/pdf; name=\"a.pdf\"\r\n" +
+            "Content-Disposition: attachment; filename=\"a.pdf\"\r\n\r\nJVBERg==\r\n--b--\r\n"));
+        var result = await MailChecker.CheckAsync(AccountFor(server), new HashSet<string>(), Timeout, Ct);
+        Assert.True(result.NewItems.Single().HasAttachment);
+    }
+
+    [Fact]
     public async Task Check_NeverModifiesServer_AndNeverFetchesBody()
     {
         using var server = new FakePop3Server().WithMessages(3);

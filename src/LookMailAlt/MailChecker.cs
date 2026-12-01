@@ -122,17 +122,27 @@ public static class MailChecker
                 else
                 {
                     // UIDL 非対応: ヘッダを取って X-UIDL / Message-ID で識別
-                    headers = await client.GetMessageHeadersAsync(i, ct);
+                    headers = await GetPop3HeadersAsync(client, i, ct);
                     uid = headers["X-UIDL"] ?? headers[HeaderId.MessageId] ?? $"{headers[HeaderId.Date]}|{headers[HeaderId.From]}|{sizes[i]}";
                 }
                 result.ServerUids.Add(uid);
                 if (known.Contains(uid)) continue;
-                headers ??= await client.GetMessageHeadersAsync(i, ct);
+                headers ??= await GetPop3HeadersAsync(client, i, ct);
                 result.NewItems.Add(MailItem.FromHeaders(a.Id, uid, headers, sizes[i]));
             }
         }
         await client.DisconnectAsync(true, ct);
         return result;
+    }
+
+    /// <summary>
+    /// TOP n 0 のヘッダ。Pop3Client.GetMessageHeadersAsync は Content-Type などの Content-* を除いて返す
+    /// (MimeKit がメッセージとして解析し、本文側に移す) ので、生データからヘッダを読む (添付マークの推定に Content-Type が要る)。
+    /// </summary>
+    private static async Task<HeaderList> GetPop3HeadersAsync(Pop3Client client, int index, CancellationToken ct)
+    {
+        using var stream = await client.GetStreamAsync(index, headersOnly: true, ct);
+        return await HeaderList.LoadAsync(stream, ct);
     }
 
     private static async Task<int> FindPop3IndexAsync(Pop3Client client, string uid, CancellationToken ct)

@@ -54,6 +54,25 @@
 - `LookMailAlt.exe --settings` … 起動直後に設定画面を開く
 - 常駐中にもう一度 `LookMailAlt.exe` を起動すると、常駐中の LookMailAlt が一覧 (`--settings` 付きなら設定画面) を開く
 
+## 設定画面
+
+トレイアイコンの右クリック →「設定」、または `LookMailAlt.exe --settings` で開く。
+
+| アカウント | 表示属性 |
+|---|---|
+| <img src="images/settings-1-account.png" alt="アカウントの一覧と追加・編集、LookMail の INI 取り込み"> | <img src="images/settings-2-display.png" alt="From / Subject / Date の文字色、背景色、フォント"> |
+| アカウントの追加・編集、LookMail.ini の取り込み | 文字色・背景色・フォント (LookMail と同じ項目) |
+
+| メッセージ一覧 | フィルタ |
+|---|---|
+| <img src="images/settings-3-list.png" alt="表示ディスプレイ、表示位置、表示方法、自動で閉じる"> | <img src="images/settings-4-filter.png" alt="フィルタの一覧"> |
+| 表示ディスプレイ・表示位置・表示方法・自動で閉じるまでの時間など | SPAM扱い・非表示扱い・特殊色表示のフィルタ |
+
+| その他 |
+|---|
+| <img src="images/settings-5-other.png" width="480" alt="言語、エディタ、サウンド、ホットキーなど"> |
+| 言語・エディタ・メーラー・サウンド・ホットキー・起動時の動作など |
+
 ## 設定ファイル
 
 exe と同じフォルダに書き込めればそこ (ポータブル)、書き込めなければ `%APPDATA%\LookMailAlt`。
