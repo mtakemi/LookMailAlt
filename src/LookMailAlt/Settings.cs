@@ -5,8 +5,8 @@ namespace LookMailAlt;
 
 public enum MailProtocol { Pop3, Imap }
 public enum SecurityMode { None, SslOnConnect, StartTls, Auto }
-/// <summary>認証方法。Microsoft = Outlook.com / Microsoft 365 のサインイン (OAuth2, XOAUTH2)</summary>
-public enum AuthMethod { Password, Microsoft }
+/// <summary>認証方法。Microsoft = Outlook.com / Microsoft 365、Google = Gmail のサインイン (OAuth2, XOAUTH2)</summary>
+public enum AuthMethod { Password, Microsoft, Google }
 public enum PopupPosition { BottomRight, BottomLeft, TopRight, TopLeft, Center, Remember }
 public enum ShowEffect { None, Fade, Slide, Roll }
 public enum ShowDirection { Horizontal, Vertical }
@@ -28,6 +28,12 @@ public sealed class Account
     public AuthMethod Auth { get; set; } = AuthMethod.Password;
     /// <summary>DPAPI (CurrentUser) protected, base64.</summary>
     public string ProtectedPassword { get; set; } = "";
+    /// <summary>Google のサインイン用。利用者が Google Cloud で作った「デスクトップ アプリ」のクライアント ID</summary>
+    public string OAuthClientId { get; set; } = "";
+    /// <summary>同じくクライアント シークレット。DPAPI (CurrentUser) protected, base64.</summary>
+    public string ProtectedOAuthClientSecret { get; set; } = "";
+    /// <summary>Google のリフレッシュトークン。DPAPI (CurrentUser) protected, base64. (Microsoft のトークンは MSAL のキャッシュにある)</summary>
+    public string ProtectedOAuthRefreshToken { get; set; } = "";
     public bool UseApop { get; set; }
     public bool AcceptInvalidCertificate { get; set; }
     public int IntervalMinutes { get; set; } = 10;

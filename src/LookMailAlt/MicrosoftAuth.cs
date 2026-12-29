@@ -31,9 +31,6 @@ internal static class MicrosoftAuth
 
     private static string CachePath => Path.Combine(Store.DataDir, "LookMailAlt.msal.bin");
 
-    /// <summary>MailChecker から使えるようにする (起動時に 1 回)</summary>
-    public static void Install() => MailChecker.OAuthTokenProvider = GetTokenAsync;
-
     private static IPublicClientApplication Create()
     {
         var app = PublicClientApplicationBuilder.Create(ClientId)

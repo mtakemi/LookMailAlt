@@ -219,6 +219,39 @@ public class MailCheckerPop3Tests
         Assert.DoesNotContain("RETR", server.CommandNames);
     }
 
+    [Theory]
+    [InlineData(2, int.MaxValue)]
+    [InlineData(int.MaxValue, 2)]
+    public async Task Check_ShortUidlOrListResponse_ThrowsClearError(int uidlLimit, int listLimit)
+    {
+        using var server = new FakePop3Server { UidlLimit = uidlLimit, ListLimit = listLimit }.WithMessages(3);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MailChecker.CheckAsync(AccountFor(server), new HashSet<string>(), Timeout, Ct));
+        Assert.StartsWith("サーバの応答が正しくありません (メール 3 件", ex.Message);
+        Assert.Equal(ex.Message, MailChecker.Describe(ex));
+    }
+
+    [Fact]
+    public void ParseImapUid_Valid() => Assert.Equal((12u, 4294967295u), MailChecker.ParseImapUid("12:4294967295"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("12")]
+    [InlineData("12:")]
+    [InlineData(":3")]
+    [InlineData("a:b")]
+    [InlineData("1:2:3")]
+    [InlineData("1:-2")]
+    [InlineData("1:0")]
+    [InlineData("1:4294967296")]
+    public async Task ParseImapUid_Broken_ThrowsClearErrorBeforeConnecting(string uid)
+    {
+        // 接続前に判定するので、つながらないサーバでも識別子のエラーになる
+        var a = new Account { Host = "127.0.0.1", Port = 1, Protocol = MailProtocol.Imap, Security = SecurityMode.None };
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MailChecker.FetchMessageAsync(a, uid, Timeout, Ct));
+        Assert.StartsWith("メールの識別子が正しくない", ex.Message);
+    }
+
     [Fact]
     public async Task Test_ReturnsMessageCount()
     {

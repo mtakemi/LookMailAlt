@@ -48,4 +48,13 @@ public class ListLimitTests
         Assert.Equal(3, items.Count);
         Assert.Equal(2, items.Count(i => i.AccountId == "b"));
     }
+
+    [Fact]
+    public void RemoveOrphans_RemovesOnlyMailOfDeletedAccounts()
+    {
+        var items = new List<MailItem> { Mail("a", "1", 1), Mail("gone", "1", 2), Mail("b", "1", 3), Mail("gone", "2", 4) };
+        Assert.Equal(2, ListLimit.RemoveOrphans(items, new HashSet<string> { "a", "b" }));
+        Assert.Equal(new[] { "a", "b" }, items.Select(i => i.AccountId));
+        Assert.Equal(0, ListLimit.RemoveOrphans(items, new HashSet<string> { "a", "b" }));
+    }
 }

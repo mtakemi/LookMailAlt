@@ -1,3 +1,4 @@
+using System.Globalization;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Net.Pop3;
@@ -29,9 +30,9 @@ public static class MailChecker
     {
         if (a.Protocol == MailProtocol.Imap)
         {
+            var (validity, id) = ParseImapUid(uid);
             using var client = await ConnectImapAsync(a, timeoutSec, ct);
             var folder = await OpenFolderAsync(client, a, ct);
-            var (validity, id) = ParseImapUid(uid);
             if (validity != folder.UidValidity) throw new InvalidOperationException(L.T(
                 "フォルダが再構成されたため取得できません (UIDVALIDITY 変更)。",
                 "The folder was rebuilt on the server, so the message cannot be retrieved (UIDVALIDITY changed)."));
@@ -82,7 +83,7 @@ public static class MailChecker
             await client.ConnectAsync(a.Host, a.Port, ToOptions(a.Security), ct);
             EnsureSecure(a, client.IsSecure);
             if (!a.UseApop) client.AuthenticationMechanisms.Remove("APOP");
-            if (a.Auth == AuthMethod.Microsoft) await client.AuthenticateAsync(await OAuthAsync(a, ct), ct);
+            if (a.Auth != AuthMethod.Password) await client.AuthenticateAsync(await OAuthAsync(a, ct), ct);
             else await client.AuthenticateAsync(a.User, Secret.Unprotect(a.ProtectedPassword), ct);
             return client;
         }
@@ -110,6 +111,11 @@ public static class MailChecker
         {
             var uids = await GetPop3UidsAsync(client, ct);
             var sizes = await client.GetMessageSizesAsync(ct);
+            // 件数の足りない応答では、どのメールがサーバにあるか分からない。読み飛ばすと同期で一覧から消え、
+            // 次回に新着として戻ってしまうので、一覧を変えずに中止する (次のチェックでやり直す)
+            if ((uids != null && uids.Count < count) || sizes.Count < count) throw new InvalidOperationException(L.T(
+                $"サーバの応答が正しくありません (メール {count} 件に対し UIDL {uids?.Count.ToString() ?? "-"} 件、LIST {sizes.Count} 件)。",
+                $"The server returned an invalid response ({count} messages, but UIDL has {uids?.Count.ToString() ?? "-"} and LIST has {sizes.Count})."));
             // 一覧に出すのは新しい方から MaxMessages 件だけ (POP3 は番号の大きい方が新しい)。
             // サーバにメールを溜めている場合に全件のヘッダを取りに行かないため
             var start = Math.Max(0, count - Math.Max(1, a.MaxMessages));
@@ -171,7 +177,7 @@ public static class MailChecker
             if (AllowsInvalidCertificate(a)) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
             await client.ConnectAsync(a.Host, a.Port, ToOptions(a.Security), ct);
             EnsureSecure(a, client.IsSecure);
-            if (a.Auth == AuthMethod.Microsoft) await client.AuthenticateAsync(await OAuthAsync(a, ct), ct);
+            if (a.Auth != AuthMethod.Password) await client.AuthenticateAsync(await OAuthAsync(a, ct), ct);
             else await client.AuthenticateAsync(a.User, Secret.Unprotect(a.ProtectedPassword), ct);
             return client;
         }
@@ -192,10 +198,16 @@ public static class MailChecker
 
     private static string ImapUid(uint validity, UniqueId id) => $"{validity}:{id.Id}";
 
-    private static (uint validity, uint id) ParseImapUid(string s)
+    internal static (uint validity, uint id) ParseImapUid(string s)
     {
         var p = s.Split(':');
-        return (uint.Parse(p[0]), uint.Parse(p[1]));
+        if (p.Length == 2
+            && uint.TryParse(p[0], NumberStyles.None, CultureInfo.InvariantCulture, out var validity)
+            && uint.TryParse(p[1], NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id != 0)
+            return (validity, id);
+        throw new InvalidOperationException(L.T(
+            "メールの識別子が正しくないため取得できません (保存した一覧が壊れている可能性があります)。",
+            "The message cannot be retrieved because its identifier is not valid (the saved list may be damaged)."));
     }
 
     private static async Task<CheckResult> CheckImapAsync(Account a, ISet<string> known, int timeoutSec, CancellationToken ct)
@@ -238,43 +250,45 @@ public static class MailChecker
     internal static void EnsureSecure(Account a, bool isSecure)
     {
         if (isSecure) return;
-        // Microsoft のサインイン (OAuth2) はアクセストークンを平文で送らない。「なし」でも中止する
-        if (a.Auth == AuthMethod.Microsoft) throw new InsecureConnectionException(oauth: true);
+        // サインイン (OAuth2) はアクセストークンを平文で送らない。「なし」でも中止する
+        if (a.Auth != AuthMethod.Password) throw new InsecureConnectionException(oauth: true);
         if (a.Security == SecurityMode.Auto) throw new InsecureConnectionException(oauth: false);
     }
 
     public sealed class InsecureConnectionException(bool oauth)
         : Exception(oauth
-            ? L.T("暗号化 (SSL/TLS・STARTTLS) できなかったため、サインイン情報を送らずに中止しました。Microsoft のサインインでは暗号化が必要です。",
-                "Could not encrypt the connection (SSL/TLS or STARTTLS), so the check was stopped without sending the sign-in token. Microsoft sign-in requires encryption.")
+            ? L.T("暗号化 (SSL/TLS・STARTTLS) できなかったため、サインイン情報を送らずに中止しました。Microsoft / Google のサインインでは暗号化が必要です。",
+                "Could not encrypt the connection (SSL/TLS or STARTTLS), so the check was stopped without sending the sign-in token. Microsoft and Google sign-in require encryption.")
             : L.T(
             "暗号化 (SSL/TLS・STARTTLS) できなかったため、パスワードを送らずに中止しました。暗号化なしで良い場合は、アカウント設定の暗号化を「なし」にしてください。",
             "Could not encrypt the connection (SSL/TLS or STARTTLS), so the check was stopped without sending the password. If an unencrypted connection is acceptable, set Encryption to \"None\" in the account settings."));
 
     /// <summary>
     /// 「証明書エラーを無視する」を使ってよいか。手動設定のパスワード認証 (自宅サーバ等) だけ。
-    /// Microsoft のサインインと、サーバの一覧から選んだサービス (どれも正規の証明書) では無視しない
+    /// Microsoft / Google のサインインと、サーバの一覧から選んだサービス (どれも正規の証明書) では無視しない
     /// (中間者にトークン・パスワードを渡さないため)。
     /// </summary>
     public static bool AllowsInvalidCertificate(Account a) =>
         a.AcceptInvalidCertificate && a.Auth == AuthMethod.Password && MailServices.Detect(a) == null;
 
     /// <summary>
-    /// Microsoft のサインインのトークンは Microsoft のサーバ (<see cref="MailServices.MicrosoftHosts"/>) にだけ送る。
-    /// ほかのホストに送ると、受け取った側がそのトークンで Outlook のメールボックスを読み書きできてしまうため、接続する前に中止する。
+    /// サインインのトークンはそのサービスのサーバ (<see cref="MailServices.MicrosoftHosts"/> / <see cref="MailServices.GoogleHosts"/>) にだけ送る。
+    /// ほかのホストに送ると、受け取った側がそのトークンでメールボックスを読み書きできてしまうため、接続する前に中止する。
     /// </summary>
     internal static void EnsureTrustedOAuthHost(Account a)
     {
-        if (a.Auth == AuthMethod.Microsoft && !MailServices.IsMicrosoftHost(a.Host))
-            throw new UntrustedHostException(a.Host);
+        if (!MailServices.IsTrustedHost(a.Auth, a.Host)) throw new UntrustedHostException(a.Host, a.Auth);
     }
 
-    public sealed class UntrustedHostException(string host)
-        : Exception(L.T($"Microsoft のサインインは Microsoft のサーバ ({MailServices.MicrosoftHost}) でしか使えません (サーバ: {host})。",
-            $"Microsoft sign-in can only be used with Microsoft's server ({MailServices.MicrosoftHost}) (server: {host})."));
+    public sealed class UntrustedHostException(string host, AuthMethod auth)
+        : Exception(auth == AuthMethod.Google
+            ? L.T($"Google のサインインは Gmail のサーバ ({MailServices.GmailImapHost} / {MailServices.GmailPop3Host}) でしか使えません (サーバ: {host})。",
+                $"Google sign-in can only be used with Gmail's servers ({MailServices.GmailImapHost} / {MailServices.GmailPop3Host}) (server: {host}).")
+            : L.T($"Microsoft のサインインは Microsoft のサーバ ({MailServices.MicrosoftHost}) でしか使えません (サーバ: {host})。",
+                $"Microsoft sign-in can only be used with Microsoft's server ({MailServices.MicrosoftHost}) (server: {host})."));
 
     /// <summary>
-    /// Microsoft のサインイン (OAuth2) のアクセストークンを返す処理。GUI 側 (MicrosoftAuth) が起動時に設定する。
+    /// サインイン (OAuth2) のアクセストークンを返す処理。TrayApp が起動時に設定する (Microsoft = MicrosoftAuth、Google = GoogleAuth)。
     /// 定期チェックから呼ばれるので、画面を出さずに (キャッシュ・リフレッシュトークンで) 取得できない時は SignInRequiredException を投げること。
     /// </summary>
     public static Func<Account, CancellationToken, Task<string>>? OAuthTokenProvider { get; set; }
@@ -282,14 +296,14 @@ public static class MailChecker
     private static async Task<SaslMechanismOAuth2> OAuthAsync(Account a, CancellationToken ct)
     {
         EnsureTrustedOAuthHost(a); // 接続前にも確かめているが、トークンを取る直前にもう一度
-        var provider = OAuthTokenProvider ?? throw new SignInRequiredException();
+        var provider = OAuthTokenProvider ?? throw new SignInRequiredException(auth: a.Auth);
         var token = await provider(a, ct);
         return new SaslMechanismOAuth2(a.User, token);
     }
 
-    public sealed class SignInRequiredException(string? detail = null)
-        : Exception(L.T("Microsoft へのサインインが必要です。アカウント設定で「サインイン」を押してください。",
-            "Microsoft sign-in is required. Open the account settings and press \"Sign in\".") + (string.IsNullOrEmpty(detail) ? "" : $" ({detail})"));
+    public sealed class SignInRequiredException(string? detail = null, AuthMethod auth = AuthMethod.Microsoft)
+        : Exception(L.T($"{auth} へのサインインが必要です。アカウント設定で「サインイン」を押してください。",
+            $"{auth} sign-in is required. Open the account settings and press \"Sign in\".") + (string.IsNullOrEmpty(detail) ? "" : $" ({detail})"));
 
     private static SecureSocketOptions ToOptions(SecurityMode m) => m switch
     {
@@ -305,6 +319,10 @@ public static class MailChecker
         AuthenticationException when a?.Auth == AuthMethod.Microsoft => L.T(
             "認証に失敗しました (サインインしたアカウントとユーザが同じか、Outlook の設定で POP/IMAP が有効か確認してください)",
             "Authentication failed (check that the user matches the signed-in account and that POP/IMAP is enabled in Outlook settings)"),
+        AuthenticationException when a?.Auth == AuthMethod.Google => L.T(
+            "認証に失敗しました (サインインしたアカウントとユーザが同じか、Gmail の設定で POP/IMAP が有効か確認してください)",
+            "Authentication failed (check that the user matches the signed-in account and that POP/IMAP is enabled in Gmail settings)"),
+        GoogleAuthException => GoogleAuth.Describe(ex),
         AuthenticationException => L.T("認証に失敗しました (ユーザ名/パスワード/APOP 設定を確認してください)",
             "Authentication failed (check the user name, password and APOP setting)"),
         SslHandshakeException => L.T("SSL/TLS の接続に失敗しました (暗号化方式・ポート・証明書を確認してください)",

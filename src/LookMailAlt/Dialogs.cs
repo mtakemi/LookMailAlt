@@ -322,10 +322,15 @@ internal sealed class AccountDialog : Form
     // 0 = 手動設定、1 以降 = MailServices.All の順
     private readonly ComboBox _service = Ui.Combo(new[] { L.T("手動設定", "Manual") }.Concat(MailServices.All.Select(s => s.Name)).ToArray());
     private readonly Label _serviceNote = new() { AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = SystemColors.GrayText };
-    // enum AuthMethod の順 (Password, Microsoft)
-    private readonly ComboBox _auth = Ui.Combo(L.T("パスワード", "Password"), L.T("Microsoft でサインイン (Outlook.com / Microsoft 365)", "Microsoft sign-in (Outlook.com / Microsoft 365)"));
+    // enum AuthMethod の順 (Password, Microsoft, Google)
+    private readonly ComboBox _auth = Ui.Combo(L.T("パスワード", "Password"), L.T("Microsoft でサインイン (Outlook.com / Microsoft 365)", "Microsoft sign-in (Outlook.com / Microsoft 365)"),
+        L.T("Google でサインイン (Gmail)", "Google sign-in (Gmail)"));
+    // Google のサインイン用 (利用者が Google Cloud で作ったもの)
+    private readonly TextBox _clientId = new(), _clientSecret = new() { UseSystemPasswordChar = true };
+    private string _protectedClientSecret, _googleToken, _googleTokenClient, _googleTokenUser;
+    private AuthMethod _signInAuth;
     private readonly Button _signIn;
-    private readonly Label _signInStatus = new() { AutoSize = true, MaximumSize = new Size(360, 0), Anchor = AnchorStyles.Left };
+    private readonly Label _signInStatus = new() { AutoSize = true, MaximumSize = new Size(240, 0), Anchor = AnchorStyles.Left };
     private CancellationTokenSource? _signInCts;
     private readonly ComboBox _sec = Ui.Combo(L.T("なし (平文)", "None (plain text)"), "SSL/TLS", "STARTTLS", L.T("自動 (暗号化できなければ中止)", "Auto (stop if not encrypted)"));
     private readonly NumericUpDown _port, _interval, _max;
@@ -333,7 +338,8 @@ internal sealed class AccountDialog : Form
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(420, 0) };
     private bool _loading;
 
-    public AccountDialog(Account src, int timeoutSec)
+    /// <param name="others">設定済みのアカウント (Google のクライアント ID を使い回すため)</param>
+    public AccountDialog(Account src, int timeoutSec, IEnumerable<Account> others)
     {
         Result = src;
         Ui.SetupDialog(this, L.T("アカウント設定", "Account Settings"));
@@ -355,6 +361,8 @@ internal sealed class AccountDialog : Form
         Ui.Row(g, L.T("認証:", "Authentication:"), _auth);
         Ui.Row(g, L.T("ユーザ:", "User:"), _user);
         Ui.Row(g, L.T("パスワード:", "Password:"), _pass);
+        Ui.Row(g, L.T("クライアント ID (Google):", "Client ID (Google):"), _clientId);
+        Ui.Row(g, L.T("シークレット (Google):", "Client secret (Google):"), _clientSecret);
         Ui.Row(g, "", Ui.Flow(_signIn, _signInStatus));
         Ui.Row(g, "", _apop);
         Ui.Row(g, "", _insecure);
@@ -378,6 +386,12 @@ internal sealed class AccountDialog : Form
         _user.Text = src.User;
         _auth.SelectedIndex = (int)src.Auth;
         _pass.PlaceholderText = string.IsNullOrEmpty(src.ProtectedPassword) ? "" : L.T("(変更しない場合は空欄)", "(leave blank to keep)");
+        // クライアント ID は 1 つを複数の Gmail アカウントで使えるので、未入力ならほかのアカウントのものを入れておく
+        var client = src.OAuthClientId.Length > 0 ? src : others.FirstOrDefault(x => x.Auth == AuthMethod.Google && x.OAuthClientId.Length > 0) ?? src;
+        _clientId.Text = client.OAuthClientId;
+        _protectedClientSecret = client.ProtectedOAuthClientSecret;
+        _clientSecret.PlaceholderText = _protectedClientSecret.Length == 0 ? L.T("(必須)", "(required)") : L.T("(変更しない場合は空欄)", "(leave blank to keep)");
+        (_googleToken, _googleTokenClient, _googleTokenUser) = (src.ProtectedOAuthRefreshToken, src.OAuthClientId, src.User);
         _apop.Checked = src.UseApop;
         _insecure.Checked = src.AcceptInvalidCertificate;
         _folder.Text = src.Folder;
@@ -394,12 +408,20 @@ internal sealed class AccountDialog : Form
             else AutoPort();
             UpdateEnabled();
         };
-        _auth.SelectedIndexChanged += (_, _) => { AutoMicrosoft(); UpdateEnabled(); _ = ShowSignInStatusAsync(); };
+        _auth.SelectedIndexChanged += (_, _) => { AutoOAuth(); UpdateEnabled(); _ = ShowSignInStatusAsync(); };
+        _user.TextChanged += (_, _) => { if (SelectedAuth == AuthMethod.Google) _ = ShowSignInStatusAsync(); };
+        _clientId.TextChanged += (_, _) => { if (SelectedAuth == AuthMethod.Google) _ = ShowSignInStatusAsync(); };
         FormClosed += (_, _) => _signInCts?.Cancel();
         _ = ShowSignInStatusAsync();
         _sec.SelectedIndexChanged += (_, _) => AutoPort();
 
-        Ui.FinishDialog(this, g, Ui.OkCancel(this, Validate2));
+        var buttons = Ui.OkCancel(this, Validate2);
+        Ui.FinishDialog(this, g, buttons);
+        // 長いメッセージで行が高くなったら、下のボタンが欠けないようにダイアログを広げる
+        void Grow(object? s, EventArgs e) =>
+            ClientSize = new Size(ClientSize.Width, Math.Max(ClientSize.Height, g.GetPreferredSize(Size.Empty).Height + buttons.Height));
+        _signInStatus.SizeChanged += Grow;
+        _testResult.SizeChanged += Grow;
     }
 
     private MailService? SelectedService => _service.SelectedIndex > 0 ? MailServices.All[_service.SelectedIndex - 1] : null;
@@ -432,34 +454,50 @@ internal sealed class AccountDialog : Form
     private void UpdateEnabled()
     {
         var imap = _proto.SelectedIndex == 1;
-        var ms = _auth.SelectedIndex == (int)AuthMethod.Microsoft;
+        var oauth = SelectedAuth != AuthMethod.Password;
         // サービスを選んでいる時はホスト名・暗号化・ポート・認証を固定 (変えたい時は「手動設定」)
         var manual = SelectedService == null;
         _host.Enabled = _sec.Enabled = _port.Enabled = _auth.Enabled = manual;
         _serviceNote.Text = SelectedService?.Note ?? L.T("ホスト名・暗号化・ポートを入力してください。", "Enter the host name, encryption and port.");
-        _apop.Enabled = !imap && !ms;
+        _apop.Enabled = !imap && !oauth;
         // 証明書エラーの無視は手動設定のパスワード認証だけ (MailChecker.AllowsInvalidCertificate と同じ条件)
-        _insecure.Enabled = manual && !ms;
-        _pass.Enabled = !ms;
-        _signIn.Enabled = ms;
-        _signInStatus.Visible = ms;
+        _insecure.Enabled = manual && !oauth;
+        _pass.Enabled = !oauth;
+        _clientId.Enabled = _clientSecret.Enabled = SelectedAuth == AuthMethod.Google;
+        _signIn.Enabled = oauth;
+        _signInStatus.Visible = oauth;
+        if (_signInCts != null && SelectedAuth != _signInAuth) _signInCts.Cancel(); // サインイン中に認証方法を変えた
         _folder.Enabled = imap;
     }
 
-    /// <summary>手動設定で Microsoft のサインインを選んだら暗号化を SSL/TLS に。ホスト名が空なら Outlook.com / Microsoft 365 を選ぶ</summary>
-    private void AutoMicrosoft()
+    private AuthMethod SelectedAuth => (AuthMethod)_auth.SelectedIndex;
+
+    /// <summary>手動設定でサインイン (OAuth2) を選んだら暗号化を SSL/TLS に。ホスト名が空ならそのサービスを選ぶ</summary>
+    private void AutoOAuth()
     {
-        if (_loading || SelectedService != null || _auth.SelectedIndex != (int)AuthMethod.Microsoft) return;
-        if (_host.Text.Trim().Length == 0) { _service.SelectedIndex = ServiceIndex(MailServices.Microsoft); return; }
+        if (_loading || SelectedService != null || SelectedAuth == AuthMethod.Password) return;
+        if (_host.Text.Trim().Length == 0)
+        {
+            _service.SelectedIndex = ServiceIndex(SelectedAuth == AuthMethod.Google ? MailServices.Google : MailServices.Microsoft);
+            return;
+        }
         if ((SecurityMode)_sec.SelectedIndex is SecurityMode.None or SecurityMode.Auto) _sec.SelectedIndex = (int)SecurityMode.SslOnConnect;
     }
 
+    /// <summary>
+    /// 持っている Google のリフレッシュトークンが、今の入力 (クライアント ID・ユーザ) のものか。
+    /// トークンはクライアント ID とアカウントの組に対して発行されるので、どちらかを変えたらサインインし直し
+    /// </summary>
+    private bool HasGoogleToken => _googleToken.Length > 0 && _googleTokenClient == _clientId.Text.Trim()
+        && _googleTokenUser.Equals(_user.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private async Task ShowSignInStatusAsync()
     {
-        if (_auth.SelectedIndex != (int)AuthMethod.Microsoft || _signInCts != null) return;
+        var auth = SelectedAuth;
+        if (auth == AuthMethod.Password || _signInCts != null) return;
         var user = _user.Text.Trim();
-        var signedIn = user.Length > 0 && await MicrosoftAuth.IsSignedInAsync(user);
-        if (_signInCts != null || IsDisposed) return;
+        var signedIn = auth == AuthMethod.Google ? HasGoogleToken : user.Length > 0 && await MicrosoftAuth.IsSignedInAsync(user);
+        if (_signInCts != null || IsDisposed || SelectedAuth != auth) return;
         _signInStatus.ForeColor = signedIn ? Color.Green : SystemColors.ControlText;
         _signInStatus.Text = signedIn ? L.T("サインイン済み", "Signed in") : L.T("未サインイン", "Not signed in");
     }
@@ -468,15 +506,35 @@ internal sealed class AccountDialog : Form
     {
         // サインイン中にもう一度押したら中止 (ブラウザを閉じただけでは終わらないため)
         if (_signInCts != null) { _signInCts.Cancel(); return; }
+        var auth = SelectedAuth;
+        var clientId = _clientId.Text.Trim();
+        var clientSecret = _clientSecret.Text.Length > 0 ? _clientSecret.Text.Trim() : Secret.Unprotect(_protectedClientSecret);
+        if (auth == AuthMethod.Google && (clientId.Length == 0 || clientSecret.Length == 0))
+        {
+            _signInStatus.ForeColor = Color.Firebrick;
+            _signInStatus.Text = clientId.Length == 0 ? L.T("クライアント ID を入力してください", "Enter the client ID")
+                : L.T("クライアント シークレットを入力してください", "Enter the client secret");
+            return;
+        }
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _signInCts = cts;
+        _signInAuth = auth;
         var text = _signIn.Text;
         _signIn.Text = L.T("中止", "Cancel");
         _signInStatus.ForeColor = SystemColors.ControlText;
         _signInStatus.Text = L.T("ブラウザでサインインしてください...", "Sign in using your browser...");
         try
         {
-            var user = await MicrosoftAuth.SignInAsync(_user.Text, cts.Token);
+            string user;
+            if (auth == AuthMethod.Google)
+            {
+                var r = await GoogleAuth.Default.SignInAsync(clientId, clientSecret, _user.Text,
+                    url => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }), cts.Token);
+                // 設定に入るのは OK を押した時 (Store)。キャンセルすれば残らない
+                (_googleToken, _googleTokenClient, _googleTokenUser) = (Secret.Protect(r.RefreshToken), clientId, r.Email);
+                user = r.Email;
+            }
+            else user = await MicrosoftAuth.SignInAsync(_user.Text, cts.Token);
             if (IsDisposed) return;
             _user.Text = user;
             _signInStatus.ForeColor = Color.Green;
@@ -487,12 +545,16 @@ internal sealed class AccountDialog : Form
             Log.Write("sign-in failed: " + ex);
             if (IsDisposed) return;
             _signInStatus.ForeColor = Color.Firebrick;
-            _signInStatus.Text = MicrosoftAuth.Describe(ex);
+            _signInStatus.Text = auth == AuthMethod.Google ? GoogleAuth.Describe(ex) : MicrosoftAuth.Describe(ex);
         }
         finally
         {
             _signInCts = null;
-            if (!IsDisposed) _signIn.Text = text;
+            if (!IsDisposed)
+            {
+                _signIn.Text = text;
+                if (SelectedAuth != auth) _ = ShowSignInStatusAsync(); // 途中で認証方法を変えた
+            }
         }
     }
 
@@ -511,6 +573,13 @@ internal sealed class AccountDialog : Form
         a.User = _user.Text.Trim();
         a.Auth = (AuthMethod)_auth.SelectedIndex;
         if (_pass.Text.Length > 0) a.ProtectedPassword = Secret.Protect(_pass.Text);
+        if (a.Auth == AuthMethod.Google)
+        {
+            a.OAuthClientId = _clientId.Text.Trim();
+            a.ProtectedOAuthClientSecret = _clientSecret.Text.Length > 0 ? Secret.Protect(_clientSecret.Text.Trim()) : _protectedClientSecret;
+        }
+        // Google のサインインをやめた・ユーザやクライアント ID を変えた: トークンは残さない
+        a.ProtectedOAuthRefreshToken = a.Auth == AuthMethod.Google && HasGoogleToken ? _googleToken : "";
         a.UseApop = _apop.Checked;
         a.AcceptInvalidCertificate = _insecure.Checked;
         a.IntervalMinutes = (int)_interval.Value;
@@ -526,9 +595,9 @@ internal sealed class AccountDialog : Form
             MessageBox.Show(this, L.T("サーバとユーザを入力してください。", "Enter the server and user."), "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
-        if (_auth.SelectedIndex == (int)AuthMethod.Microsoft && !MailServices.IsMicrosoftHost(_host.Text))
+        if (!MailServices.IsTrustedHost(SelectedAuth, _host.Text))
         {
-            MessageBox.Show(this, new MailChecker.UntrustedHostException(_host.Text.Trim()).Message, "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, new MailChecker.UntrustedHostException(_host.Text.Trim(), SelectedAuth).Message, "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
         Store(Result);

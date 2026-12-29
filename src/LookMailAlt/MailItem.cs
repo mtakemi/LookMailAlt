@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using MimeKit;
@@ -36,6 +38,9 @@ public sealed class MailItem
     [JsonIgnore] public Color? FilterBackColor { get; set; }
 
     [JsonIgnore] public string Key => AccountId + "\u0001" + Uid;
+
+    /// <summary>メールごとに決まる短い識別子 (16 進 8 文字)。件名が同じメールの一時ファイル名を分けるため</summary>
+    [JsonIgnore] public string ShortId => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Key)), 0, 4);
 
     public string FromDisplay(bool trim)
     {
@@ -263,6 +268,10 @@ public static class ListLimit
             .ToHashSet(ReferenceEqualityComparer.Instance);
         return items.RemoveAll(remove.Contains);
     }
+
+    /// <summary>設定に無い (削除された) アカウントのメールを消す。消した件数を返す。</summary>
+    public static int RemoveOrphans(List<MailItem> items, IReadOnlySet<string> accountIds) =>
+        items.RemoveAll(i => !accountIds.Contains(i.AccountId));
 }
 
 /// <summary>フィルタ適用</summary>
@@ -270,6 +279,20 @@ public static class FilterEngine
 {
     private static readonly Dictionary<string, Regex?> Cache = new();
 
+    /// <summary>この回数だけ時間切れになった正規表現は、ResetTimeouts まで判定しない (全件の判定で画面が長く固まるのを防ぐ)</summary>
+    internal const int MaxTimeouts = 5;
+    private static readonly Dictionary<string, int> Timeouts = new();
+
+    /// <summary>時間切れで止めた正規表現をもう一度使えるようにする (設定を適用した時)</summary>
+    public static void ResetTimeouts()
+    {
+        lock (Timeouts) Timeouts.Clear();
+    }
+
+    /// <summary>
+    /// フィルタを適用する。正規表現が時間切れで判定できなかったフィルタは「ある時」「ない時」とも発動させない
+    /// (「ない時」で不一致として扱うと、許可リストに載せた相手のメールまで隠してしまうため)。
+    /// </summary>
     public static void Apply(IEnumerable<MailFilter> filters, MailItem item)
     {
         item.Hidden = false;
@@ -279,12 +302,12 @@ public static class FilterEngine
 
         // 「ある時」: それぞれ独立に判定 (色は上にあるものが優先)
         foreach (var f in active.Where(f => !f.Negate))
-            if (Matches(f, item)) Act(f, item);
+            if (Matches(f, item) == true) Act(f, item);
 
         // 「ない時」(ホワイトリスト): LookMail は複数登録すると先頭しか効かなかったので、
         // 同じ動作のものをまとめ「どれにも一致しない時だけ」発動させる (= 登録した全員を許可)
         foreach (var group in active.Where(f => f.Negate).GroupBy(f => f.Action))
-            if (!group.Any(f => Matches(f, item))) Act(group.First(), item);
+            if (group.All(f => Matches(f, item) == false)) Act(group.First(), item);
     }
 
     private static void Act(MailFilter f, MailItem item)
@@ -304,7 +327,8 @@ public static class FilterEngine
         }
     }
 
-    private static bool Matches(MailFilter f, MailItem item)
+    /// <summary>一致するか。正規表現が時間切れで判定できなければ null</summary>
+    private static bool? Matches(MailFilter f, MailItem item)
     {
         IEnumerable<string> targets = f.Field switch
         {
@@ -319,7 +343,17 @@ public static class FilterEngine
             return targets.Any(t => t.Contains(f.Pattern, StringComparison.OrdinalIgnoreCase));
 
         var re = GetRegex(f.Pattern);
-        return re != null && targets.Any(t => re.IsMatch(t));
+        if (re == null) return false;
+        lock (Timeouts)
+            if (Timeouts.GetValueOrDefault(f.Pattern) >= MaxTimeouts) return null;
+        try { return targets.Any(t => re.IsMatch(t)); }
+        catch (RegexMatchTimeoutException)
+        {
+            int n;
+            lock (Timeouts) n = Timeouts[f.Pattern] = Timeouts.GetValueOrDefault(f.Pattern) + 1;
+            Log.Write($"filter regex timed out ({n}/{MaxTimeouts}): {f.Pattern}");
+            return null;
+        }
     }
 
     /// <summary>"/pattern/flags" (LookMail の BREGEXP 形式) と素の正規表現の両方を受け付ける。</summary>

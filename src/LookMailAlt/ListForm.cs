@@ -930,7 +930,7 @@ internal sealed class ListForm : Form
         catch (Exception ex)
         {
             if (version != _previewVersion) return;
-            _body.Text = L.T("本文を取得できませんでした: ", "Could not retrieve the message: ") + MailChecker.Describe(ex);
+            _body.Text = L.T("本文を取得できませんでした: ", "Could not retrieve the message: ") + MailChecker.Describe(ex, _app.FindAccount(item.AccountId));
             Log.Write("preview failed: " + ex);
         }
     }
@@ -1036,7 +1036,8 @@ internal sealed class ListForm : Form
             Directory.CreateDirectory(dir);
             var name = SanitizeFileName(string.IsNullOrWhiteSpace(item.Subject) ? "no_subject" : item.Subject);
             if (name.Length > 60) name = name[..60];
-            var path = Path.Combine(dir, name + ".txt");
+            // 件名が同じ別のメールで上書きしないよう、メールごとの識別子を付ける
+            var path = Path.Combine(dir, $"{name}_{item.ShortId}.txt");
 
             var sb = new StringBuilder();
             sb.AppendLine("From: " + item.FromDisplay(false));
@@ -1057,7 +1058,7 @@ internal sealed class ListForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, L.T("エディタで開けませんでした。\n", "Could not open the editor.\n") + MailChecker.Describe(ex), "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L.T("エディタで開けませんでした。\n", "Could not open the editor.\n") + MailChecker.Describe(ex, _app.FindAccount(item.AccountId)), "LookMailAlt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

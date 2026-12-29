@@ -34,7 +34,8 @@ internal sealed class TrayApp : ApplicationContext
         Settings = Store.LoadSettings();
         L.Apply(Settings.Language); // 画面を作る前に言語を決める (変更は再起動で反映)
         Log.Enabled = Settings.EnableLog;
-        MicrosoftAuth.Install();
+        MailChecker.OAuthTokenProvider = (a, ct) => a.Auth == AuthMethod.Google
+            ? GoogleAuth.Default.GetTokenAsync(a, ct) : MicrosoftAuth.GetTokenAsync(a, ct);
         // 一覧を保存しない設定 (既定) では、起動時は空から始めてサーバから取り直す
         Items = Settings.SaveMailState ? Store.LoadState() : new();
         PruneState();
@@ -233,6 +234,8 @@ internal sealed class TrayApp : ApplicationContext
         foreach (var user in msUsers(Settings).Except(msUsers(s)).ToList()) _ = MicrosoftAuth.SignOutAsync(user);
         var wasSaving = Settings.SaveMailState;
         Settings = s;
+        // 削除したアカウントのメールは一覧 (保存する設定なら state.json) からも消す
+        if (RemoveOrphanItems() > 0 && wasSaving) SaveState();
         // 一覧の保存を切り替えた: オンなら今の一覧をすぐ保存、オフなら保存済みの一覧 (メールのヘッダを含む) を消す
         if (s.SaveMailState && !wasSaving) Store.SaveState(Items);
         else if (!s.SaveMailState && wasSaving) Store.DeleteState();
@@ -240,6 +243,7 @@ internal sealed class TrayApp : ApplicationContext
         Store.SaveSettings(s);
         foreach (var a in s.Accounts) _lastCheck.TryAdd(a.Id, DateTime.MinValue);
         foreach (var gone in _errors.Keys.Where(k => FindAccount(k) == null).ToList()) _errors.Remove(gone);
+        FilterEngine.ResetTimeouts();
         foreach (var i in Items) FilterEngine.Apply(s.Filters, i);
         RegisterHotKey(showError: true);
         _list.ApplySettings();
@@ -288,6 +292,8 @@ internal sealed class TrayApp : ApplicationContext
             L.T("バージョン情報", "About"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
+    private int RemoveOrphanItems() => ListLimit.RemoveOrphans(Items, Settings.Accounts.Select(a => a.Id).ToHashSet());
+
     /// <summary>
     /// 保存済みの一覧を アカウントごとに新しい方から MaxMessages 件に絞り、大きなヘッダを捨てる。
     /// (以前のビルドで全件のヘッダを保存してしまった state.json を軽くするため)
@@ -295,6 +301,7 @@ internal sealed class TrayApp : ApplicationContext
     private void PruneState()
     {
         var before = Items.Count;
+        RemoveOrphanItems(); // 以前のバージョンでは、削除したアカウントのメールが残っていた
         var keep = new HashSet<MailItem>(ReferenceEqualityComparer.Instance);
         foreach (var g in Items.GroupBy(i => i.AccountId))
         {
@@ -340,11 +347,14 @@ internal sealed class TrayApp : ApplicationContext
         {
             var known = Items.Where(i => i.AccountId == a.Id).Select(i => i.Uid).ToHashSet();
             var result = await MailChecker.CheckAsync(a, known, Settings.TimeoutSeconds, _cts.Token);
+            // 通信中に設定でアカウントが削除された: 結果を取り込まない (下のエラーも残さない)
+            if (FindAccount(a.Id) == null) return;
             _errors.Remove(a.Id);
             Merge(a, result, startedUtc);
         }
         catch (Exception ex) when (!_cts.IsCancellationRequested)
         {
+            if (FindAccount(a.Id) == null) return;
             var msg = MailChecker.Describe(ex, a);
             _errors[a.Id] = msg;
             Log.Write($"[{a.DisplayName}] check failed: {ex}");

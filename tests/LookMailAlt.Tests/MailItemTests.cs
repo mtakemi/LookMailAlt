@@ -9,6 +9,17 @@ public class MailItemTests
     private static string B64(string s) => "=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes(s)) + "?=";
 
     [Fact]
+    public void ShortId_IsStablePerMail_AndDiffersByUidAndAccount()
+    {
+        // 「エディタで表示」のファイル名に使う: 件名が同じでも別のメールなら変わる
+        static string Id(string acc, string uid) => new MailItem { AccountId = acc, Uid = uid, Subject = "same" }.ShortId;
+        Assert.Matches("^[0-9A-F]{8}$", Id("a", "1:2/<x>"));
+        Assert.Equal(Id("a", "1"), Id("a", "1"));
+        Assert.NotEqual(Id("a", "1"), Id("a", "2"));
+        Assert.NotEqual(Id("a", "1"), Id("b", "1"));
+    }
+
+    [Fact]
     public void FromHeaders_ParsesBasicFields()
     {
         var h = TestSetup.Headers(

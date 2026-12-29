@@ -21,6 +21,9 @@ public sealed class FakePop3Server : IDisposable
     private readonly CancellationTokenSource _cts = new();
     public List<Message> Messages { get; } = new();
     public bool SupportUidl { get; set; } = true;
+    /// <summary>UIDL / LIST の一覧で返す件数の上限 (件数の足りない異常な応答の再現用)</summary>
+    public int UidlLimit { get; set; } = int.MaxValue;
+    public int ListLimit { get; set; } = int.MaxValue;
     /// <summary>受け取ったコマンド (PASS の値は伏せる)</summary>
     public ConcurrentQueue<string> Commands { get; } = new();
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -114,13 +117,13 @@ public sealed class FakePop3Server : IDisposable
                         await Send("-ERR not supported\r\n");
                         break;
                     case "UIDL" when arg == "":
-                        await SendMulti("+OK", Messages.Select((m, i) => $"{i + 1} {m.Uid}"));
+                        await SendMulti("+OK", Messages.Select((m, i) => $"{i + 1} {m.Uid}").Take(UidlLimit));
                         break;
                     case "UIDL":
                         await Send(Get(arg) is { } um ? $"+OK {arg} {um.Uid}\r\n" : "-ERR no such message\r\n");
                         break;
                     case "LIST" when arg == "":
-                        await SendMulti("+OK", Messages.Select((m, i) => $"{i + 1} {m.Size}"));
+                        await SendMulti("+OK", Messages.Select((m, i) => $"{i + 1} {m.Size}").Take(ListLimit));
                         break;
                     case "LIST":
                         await Send(Get(arg) is { } lm ? $"+OK {arg} {lm.Size}\r\n" : "-ERR no such message\r\n");

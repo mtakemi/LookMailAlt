@@ -217,6 +217,52 @@ public class FilterEngineTests
         Assert.Equal(TimeSpan.FromMilliseconds(200), re!.MatchTimeout);
     }
 
+    // 末尾の ! で一致しないと分かるまでに、バックトラックが爆発する件名
+    private static readonly string SlowSubject = new string('a', 60) + "!";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Regex_Timeout_DoesNotThrowAndDoesNotFire(bool negate)
+    {
+        // 「ない時」で時間切れを不一致として扱うと、許可した相手のメールまで隠してしまう
+        FilterEngine.ResetTimeouts();
+        var m = Mail(subject: SlowSubject);
+        FilterEngine.Apply([F(FilterField.Subject, "^(a+)+$", FilterAction.Hide, negate, regex: true)], m);
+        Assert.False(m.Hidden);
+        Assert.True(m.IsNew);
+    }
+
+    [Fact]
+    public void Regex_Timeout_OtherFiltersStillWork()
+    {
+        FilterEngine.ResetTimeouts();
+        var m = Mail(subject: SlowSubject);
+        FilterEngine.Apply([
+            F(FilterField.Subject, "^(a+)+$", FilterAction.Hide, regex: true),
+            F(FilterField.From, "taro@", FilterAction.Silent),
+        ], m);
+        Assert.False(m.Hidden);
+        Assert.False(m.IsNew);
+    }
+
+    [Fact]
+    public void Regex_RepeatedTimeouts_StopsEvaluatingUntilReset()
+    {
+        FilterEngine.ResetTimeouts();
+        var f = F(FilterField.Subject, "^(a+)+$", FilterAction.Hide, regex: true);
+        for (int i = 0; i < FilterEngine.MaxTimeouts; i++) FilterEngine.Apply([f], Mail(subject: SlowSubject));
+
+        var stopped = Mail(subject: "aaa"); // 本来はすぐ一致する
+        FilterEngine.Apply([f], stopped);
+        Assert.False(stopped.Hidden);
+
+        FilterEngine.ResetTimeouts();
+        var again = Mail(subject: "aaa");
+        FilterEngine.Apply([f], again);
+        Assert.True(again.Hidden);
+    }
+
     [Fact]
     public void PlainPattern_RegexCharsAreLiteral()
     {

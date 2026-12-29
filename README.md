@@ -7,13 +7,13 @@ LookMail を使える環境では、LookMail を使うことをおすすめし�
 LookMail の代替 (Alternative) として作成しました。[^1]
 
 <p align="center">
-  <img src="docs/images/list.png" width="780" alt="メール一覧 (新着は ★ と太字、フィルタで色付けした行、添付マーク)">
+  <img src="docs/images/demo.gif" width="800" alt="動作の様子: メール一覧 (新着は太字、フィルタで色付けした行、添付マーク)、ツールチップ、ダブルクリックでプレビュー">
 </p>
 
 ## 特徴
 
 - LookMail と同じシンプルな一覧で、新着をフォーカスを奪わずにポップアップ表示
-- IMAP (新規アカウントの既定) / POP3 / APOP、SSL/TLS・STARTTLS に対応。Outlook.com / Microsoft 365 は Microsoft のサインイン (OAuth2) で
+- IMAP (新規アカウントの既定) / POP3 / APOP、SSL/TLS・STARTTLS に対応。Outlook.com / Microsoft 365 は Microsoft、Gmail は Google のサインイン (OAuth2) も使える ([Gmail の設定手順](docs/gmail-oauth.md))
 - サーバ上のメールは変更・削除しない (一覧からの削除はローカルのみ)
 - LookMail.ini からアカウント・色・フィルタを取り込める (パスワードは再入力)
 - 画面の言語は日本語 / English を選べる

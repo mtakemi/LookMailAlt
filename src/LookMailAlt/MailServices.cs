@@ -46,10 +46,17 @@ public static class MailServices
     {
         new MailService
         {
-            Id = "gmail", NameJa = "Gmail", NameEn = "Gmail",
-            ImapHost = "imap.gmail.com", Pop3Host = "pop.gmail.com",
+            Id = "gmail", NameJa = "Gmail (アプリ パスワード)", NameEn = "Gmail (app password)",
+            ImapHost = GmailImapHost, Pop3Host = GmailPop3Host,
             NoteJa = "パスワードは Google アカウントの「アプリ パスワード」(2 段階認証が必要)。POP は Gmail の設定で有効にします。",
             NoteEn = "Use a Google \"app password\" (requires 2-Step Verification). Enable POP in Gmail settings to use POP3.",
+        },
+        new MailService
+        {
+            Id = "gmail-oauth", NameJa = "Gmail (Google でサインイン)", NameEn = "Gmail (Google sign-in)",
+            ImapHost = GmailImapHost, Pop3Host = GmailPop3Host, Auth = AuthMethod.Google,
+            NoteJa = "Google Cloud で作ったクライアント ID とシークレットを入力し、「サインイン...」を押します (手順は docs/gmail-oauth.md)。",
+            NoteEn = "Enter the client ID and secret you created in Google Cloud, then press \"Sign in...\" (see docs/gmail-oauth.md).",
         },
         new MailService
         {
@@ -87,10 +94,29 @@ public static class MailServices
     /// <summary>Microsoft のサインインのトークンを送ってよいホスト (Exchange Online の POP / IMAP)</summary>
     public static IReadOnlyList<string> MicrosoftHosts { get; } = new[] { MicrosoftHost, "outlook.office.com" };
 
-    public static bool IsMicrosoftHost(string? host) =>
-        host != null && MicrosoftHosts.Contains(host.Trim().TrimEnd('.'), StringComparer.OrdinalIgnoreCase);
+    public const string GmailImapHost = "imap.gmail.com";
+    public const string GmailPop3Host = "pop.gmail.com";
+
+    /// <summary>Google のサインインのトークンを送ってよいホスト</summary>
+    public static IReadOnlyList<string> GoogleHosts { get; } = new[] { GmailImapHost, GmailPop3Host };
+
+    public static bool IsMicrosoftHost(string? host) => Contains(MicrosoftHosts, host);
+    public static bool IsGoogleHost(string? host) => Contains(GoogleHosts, host);
+
+    /// <summary>この認証方法の情報を送ってよいホストか (サインインはそのサービスのサーバだけ、パスワードは制限なし)</summary>
+    public static bool IsTrustedHost(AuthMethod auth, string? host) => auth switch
+    {
+        AuthMethod.Password => true,
+        AuthMethod.Microsoft => IsMicrosoftHost(host),
+        AuthMethod.Google => IsGoogleHost(host),
+        _ => false,
+    };
+
+    private static bool Contains(IReadOnlyList<string> hosts, string? host) =>
+        host != null && hosts.Contains(host.Trim().TrimEnd('.'), StringComparer.OrdinalIgnoreCase);
 
     public static MailService Microsoft => All.First(s => s.Id == "microsoft");
+    public static MailService Google => All.First(s => s.Id == "gmail-oauth");
 
     /// <summary>アカウントの接続先がどのサービスの設定と同じか (どれでもなければ null = 手動設定)</summary>
     public static MailService? Detect(Account a) => All.FirstOrDefault(s => s.Matches(a));

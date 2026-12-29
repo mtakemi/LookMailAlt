@@ -166,7 +166,8 @@ internal sealed class SettingsForm : Form
                 a.DisplayName, a.Protocol.ToString().ToUpperInvariant() + (sec.Length > 0 ? "/" + sec : ""),
                 $"{a.Host}:{a.Port}", a.User, L.T(a.IntervalMinutes + "分", a.IntervalMinutes + " min"),
             }) { Tag = a, ForeColor = a.Enabled ? SystemColors.WindowText : SystemColors.GrayText };
-            if (string.IsNullOrEmpty(a.ProtectedPassword)) it.SubItems[3].Text += L.T(" (パスワード未設定)", " (no password)");
+            if (a.Auth == AuthMethod.Password && string.IsNullOrEmpty(a.ProtectedPassword)) it.SubItems[3].Text += L.T(" (パスワード未設定)", " (no password)");
+            if (a.Auth == AuthMethod.Google && string.IsNullOrEmpty(a.ProtectedOAuthRefreshToken)) it.SubItems[3].Text += L.T(" (未サインイン)", " (not signed in)");
             _accList.Items.Add(it);
         }
         _accList.EndUpdate();
@@ -176,7 +177,7 @@ internal sealed class SettingsForm : Form
     {
         if (_s.Accounts.Count >= 20) { MessageBox.Show(this, L.T("アカウントは 20 個までです。", "You can add up to 20 accounts."), "LookMailAlt"); return; }
         var a = new Account();
-        using var d = new AccountDialog(a, _s.TimeoutSeconds);
+        using var d = new AccountDialog(a, _s.TimeoutSeconds, _s.Accounts);
         if (d.ShowDialog(this) != DialogResult.OK) return;
         _s.Accounts.Add(a);
         RefreshAccounts();
@@ -186,7 +187,7 @@ internal sealed class SettingsForm : Form
     {
         if (_accList.SelectedItems.Count == 0 || _accList.SelectedItems[0].Tag is not Account a) return;
         var copy = System.Text.Json.JsonSerializer.Deserialize<Account>(System.Text.Json.JsonSerializer.Serialize(a, Store.JsonOptions), Store.JsonOptions)!;
-        using var d = new AccountDialog(copy, _s.TimeoutSeconds);
+        using var d = new AccountDialog(copy, _s.TimeoutSeconds, _s.Accounts);
         if (d.ShowDialog(this) != DialogResult.OK) return;
         _s.Accounts[_s.Accounts.IndexOf(a)] = copy;
         RefreshAccounts();

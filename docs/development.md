@@ -9,7 +9,7 @@ docker compose up -d
 docker compose exec -T sdk sh /work/build.sh
 ```
 
-`dist\LookMailAlt.exe` (単一ファイル、約 8MB、ランタイム非同梱) が出力される。
+`dist\LookMailAlt.exe` (単一ファイル、約 9MB、ランタイム非同梱) が出力される。
 
 - .NET のセキュリティ修正はランタイムの更新で反映される (再ビルド不要。同じ 10.0.x の最新パッチ版が自動で使われる)。
   Windows Update の「その他の Microsoft 製品の更新プログラムを受け取る」をオンにするか、`winget upgrade Microsoft.DotNet.DesktopRuntime.10` で更新する。
