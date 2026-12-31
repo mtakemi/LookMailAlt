@@ -1,5 +1,7 @@
 # LookMailAlt
 
+日本語 | [English](README.en.md)
+
 LookMail (v1.2.4 / 2005年, power 氏作) という洗練されたデザインの素晴らしいメールチェッカーがあります。
 LookMail を使える環境では、LookMail を使うことをおすすめします。
 

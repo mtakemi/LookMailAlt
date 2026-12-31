@@ -43,7 +43,7 @@ jobs:
           ZIP="LookMailAlt-$VER-win-x64.zip"
           mkdir pkg
           # README のリンク先 (docs/) も入れる
-          cp -r dist/LookMailAlt.exe README.md LICENSE THIRD-PARTY-NOTICES.md docs pkg/
+          cp -r dist/LookMailAlt.exe README.md README.en.md LICENSE THIRD-PARTY-NOTICES.md docs pkg/
           (cd pkg && zip -r "../$ZIP" .)
           sha256sum "$ZIP" > SHA256SUMS.txt
           cat SHA256SUMS.txt

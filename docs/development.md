@@ -44,7 +44,7 @@ git push origin v1.0.0
 3. Releases 画面で下書きを確認してから「Publish release」で公開する。
 
 - `v1.1.0-beta.1` のように `-` を含むタグはプレリリースになる (csproj は `1.1.0` のまま。About には `1.1.0-beta.1` と出る)。
-- zip の中身: `LookMailAlt.exe`、`README.md`、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`docs/`。
+- zip の中身: `LookMailAlt.exe`、`README.md`、`README.en.md`、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`docs/`。
 - ビルドはローカルと同じ `compose.yaml` の sdk コンテナで行う。
 - `.gitattributes` で `*.sh` を LF に固定している (CRLF になるとコンテナの `sh` で動かない)。
 
